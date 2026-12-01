@@ -1,5 +1,5 @@
 /**
- * app.js: layout and conversation flow for the chat app.
+ * app.js: the chat app's interface.
  *
  * Layout: sidebar open/collapse (drawer on narrow screens), the auto-growing
  * composer (Enter sends, Shift+Enter inserts a newline), pinned to the bottom.
@@ -10,14 +10,29 @@
  * the model and shown. Also: Stop (keeps partial text), copy buttons,
  * scroll-follow with "jump to latest", and pass-through suggestion chips.
  *
- * Markdown, settings, theming and error UI belong to later sections.
+ * Error handling: every failure gets a plain-language card with Retry / Edit /
+ * Dismiss; the failed message goes back into the input box; offline banner;
+ * replies cut off by a page refresh are marked and can be retried; oversized
+ * input and unsupported files get their own notices.
+ *
+ * Response transparency, markdown and theming belong to later sections.
  */
-import { sendToModel } from "./api.js";
+import { sendToModel, CONFIG } from "./api.js";
 
 // Must match the max-width in the @media rule in styles.css.
 const NARROW_QUERY = window.matchMedia("(max-width: 768px)");
+
 const NEW_CHAT_TITLE = "New chat";
 const STORAGE_KEY = "chat-app:v1";
+const DRAFT_KEY = "chat-app:draft";
+
+const MAX_INPUT_CHARS = 20000;      // longest message the composer will send
+const MAX_FILE_BYTES = 200 * 1024;  // largest text file that can be added
+const TEXT_FILE_EXTENSIONS = new Set([
+  "txt", "md", "markdown", "csv", "tsv", "json", "xml", "yml", "yaml", "toml", "ini", "log",
+  "html", "css", "js", "mjs", "cjs", "ts", "tsx", "jsx", "py", "rb", "go", "rs", "java", "kt",
+  "c", "h", "cpp", "hpp", "cs", "php", "swift", "sh", "sql",
+]);
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -32,13 +47,19 @@ const els = {
   list: $("chat-list"),
   listEmpty: $("chat-list-empty"),
   title: $("chat-title"),
+  offline: $("offline-banner"),
   messages: $("messages"),
   messagesInner: $("messages-inner"),
   messagesEmpty: $("messages-empty"),
+  srStatus: $("sr-status"),
   composer: $("composer"),
+  composerInner: document.querySelector(".composer__inner"),
+  notice: $("composer-notice"),
   prompt: $("prompt"),
   send: $("send"),
   stop: $("stop"),
+  attach: $("attach"),
+  fileInput: $("file-input"),
   jump: $("jump-latest"),
 };
 
@@ -48,7 +69,7 @@ const els = {
  * chat = { id, title, renamed, createdAt, updatedAt, nodes }
  * nodes is a map of id -> node, always containing a "root" node:
  * node = { id, parentId, role, content, children: [ids], active: index,
- *          pending?, stopped?, error?, sources?, suggestions? }
+ *          pending?, stopped?, interrupted?, error?, sources?, suggestions? }
  * ------------------------------------------------------------------------ */
 const state = {
   chats: [],
@@ -72,10 +93,12 @@ function load() {
     if (!data || !Array.isArray(data.chats)) return;
     state.chats = data.chats;
     state.currentId = state.chats.some((c) => c.id === data.currentId) ? data.currentId : null;
-    // A reply that was still streaming when the page closed keeps its partial text.
     for (const chat of state.chats) {
       for (const node of Object.values(chat.nodes)) {
-        if (node.pending) { delete node.pending; node.stopped = true; }
+        // Still streaming when the page closed: keep the partial text and
+        // offer to retry.
+        if (node.pending) { delete node.pending; node.interrupted = true; }
+        if (typeof node.error === "string") node.error = { code: "unknown", message: node.error };
       }
     }
   } catch (err) {
@@ -97,6 +120,10 @@ function save() {
 // Throttled save for streaming, so a reload mid-reply keeps most of it.
 function saveSoon() {
   if (!saveTimer) saveTimer = setTimeout(save, 500);
+}
+
+function saveDraft() {
+  try { localStorage.setItem(DRAFT_KEY, els.prompt.value); } catch { /* not critical */ }
 }
 
 /* --------------------------------------------------------------------------
@@ -121,6 +148,18 @@ function addNode(chat, parentId, role, content) {
   parent.active = parent.children.length - 1;
   chat.updatedAt = Date.now();
   return node;
+}
+
+/** Remove a node and everything below it. */
+function removeNode(chat, nodeId) {
+  const node = chat.nodes[nodeId];
+  const parent = chat.nodes[node.parentId];
+  const index = parent.children.indexOf(nodeId);
+  parent.children.splice(index, 1);
+  if (parent.active >= index && parent.active > 0) parent.active--;
+  const drop = (id) => { chat.nodes[id].children.forEach(drop); delete chat.nodes[id]; };
+  drop(nodeId);
+  chat.updatedAt = Date.now();
 }
 
 /** Nodes on the active branch, from the first message to the last. */
@@ -151,6 +190,7 @@ const toMessages = (nodes) =>
  * ------------------------------------------------------------------------ */
 function send(text) {
   if (state.stream) return;
+  if (text.length > MAX_INPUT_CHARS) return showTooLongNotice(text.length);
   let chat = currentChat();
   if (!chat) {
     chat = createChat();
@@ -177,6 +217,10 @@ async function generate(chat, userNode) {
   updateComposer();
 
   try {
+    // Checked in mock mode too, so the offline flow can be exercised.
+    if (!navigator.onLine) {
+      throw Object.assign(new Error("The browser is offline."), { code: "network", offline: true });
+    }
     const result = await sendToModel(history, {
       signal: controller.signal,
       onToken: (_token, full) => {
@@ -190,10 +234,22 @@ async function generate(chat, userNode) {
     if (result.sources) reply.sources = result.sources;
     if (result.suggestions) reply.suggestions = result.suggestions;
   } catch (err) {
-    // Placeholder until the error-handling section adds real error UI.
     console.error(err);
     reply.content = err.partialText || "";
-    reply.error = `[${err.code || "error"}] ${err.message}`;
+    reply.error = {
+      code: err.code || "unknown",
+      status: err.status ?? null,
+      retryAfter: err.retryAfter ?? null,
+      message: err.message || String(err),
+      offline: Boolean(err.offline) || (err.code === "network" && !navigator.onLine),
+      at: Date.now(),
+    };
+    // Never lose what the user wrote: put it back in the input box if that's free.
+    if (!els.prompt.value.trim()) {
+      setDraft(userNode.content);
+      reply.error.draftRestored = true;
+    }
+    announce(`Error: ${describeError(reply.error).title}`);
   } finally {
     delete reply.pending;
     state.stream = null;
@@ -214,8 +270,41 @@ function regenerate(chat, assistantNode) {
   generate(chat, chat.nodes[assistantNode.parentId]);
 }
 
+/** Retry after an error or interruption. A failed reply with no text is replaced. */
+function retry(chat, node) {
+  if (state.stream) return;
+  const user = chat.nodes[node.parentId];
+  clearRestoredDraft(user.content);
+  if (!node.content) removeNode(chat, node.id);
+  generate(chat, user);
+}
+
+/** Dismiss a failed turn: drop it and leave the message in the input box. */
+function dismissError(chat, node) {
+  const user = chat.nodes[node.parentId];
+  removeNode(chat, node.id);
+  if (user.children.length === 0) {
+    if (!els.prompt.value.trim() || els.prompt.value === user.content) setDraft(user.content);
+    removeNode(chat, user.id);
+  }
+  save();
+  renderChatList();
+  renderMessages({ scroll: "keep" });
+  els.prompt.focus();
+}
+
+/** Accept an interrupted reply as it is. */
+function dismissInterrupted(chat, node) {
+  delete node.interrupted;
+  node.stopped = true;
+  save();
+  renderMessages({ scroll: "keep" });
+}
+
 function startEdit(nodeId) {
   if (state.stream) return;
+  const chat = currentChat();
+  clearRestoredDraft(chat?.nodes[nodeId]?.content);
   state.editingId = nodeId;
   renderMessages({ scroll: "keep" });
   const ta = els.messagesInner.querySelector(".message-edit textarea");
@@ -233,6 +322,7 @@ function cancelEdit() {
 
 /** Editing never overwrites: it adds a sibling user message and a new reply. */
 function submitEdit(chat, node, text) {
+  if (text.length > MAX_INPUT_CHARS) return showTooLongNotice(text.length);
   state.editingId = null;
   if (text === node.content) return renderMessages({ scroll: "keep" });
   const edited = addNode(chat, node.parentId, "user", text);
@@ -283,8 +373,53 @@ function selectChat(id) {
 }
 
 /* --------------------------------------------------------------------------
- * Shared controls. Edit, regenerate, copy and the version switcher are built
- * only here, so they look and behave the same wherever they appear.
+ * Error messages: plain language plus the recovery actions that make sense
+ * ------------------------------------------------------------------------ */
+function describeError(error) {
+  const { code, status, retryAfter } = error;
+  const seconds = Math.round(CONFIG.TIMEOUT_MS / 1000);
+  if (error.offline) {
+    return { title: "You're offline", text: "The message couldn't be sent because there's no internet connection. Retry once you're back online.", actions: ["retry", "edit", "dismiss"] };
+  }
+  switch (code) {
+    case "network":
+      return { title: "Couldn't reach the AI service", text: "The connection failed before a reply arrived. Check your internet connection or the endpoint setting, then retry.", actions: ["retry", "edit", "dismiss"] };
+    case "timeout":
+      return { title: "The AI service took too long", text: `No reply arrived for ${seconds} seconds. Retry, or try a shorter message.`, actions: ["retry", "edit", "dismiss"] };
+    case "rate_limit":
+      return {
+        title: "Too many requests right now",
+        text: retryAfter
+          ? `The AI service asked to wait ${retryAfter} seconds before trying again.`
+          : "The AI service is limiting requests. Wait a moment, then retry.",
+        actions: ["retry", "edit", "dismiss"],
+      };
+    case "too_large":
+      return { title: "Too long for the AI service", text: "This conversation is bigger than the service accepts. Shorten your message, or start a new chat.", actions: ["edit", "dismiss"] };
+    case "empty_response":
+      return { title: "The reply was empty", text: "The AI service answered but sent no text. Retry to ask again.", actions: ["retry", "edit", "dismiss"] };
+    case "bad_response":
+      return { title: "Couldn't read the reply", text: "The AI service sent something this app can't read. Check that the endpoint is OpenAI-compatible.", actions: ["retry", "dismiss"] };
+    case "http":
+      if (status === 401 || status === 403) {
+        return { title: "The AI service refused the request", text: `It says this app isn't authorized (error ${status}). Check the API key or the local server's setup.`, actions: ["retry", "dismiss"] };
+      }
+      if (status === 404) {
+        return { title: "AI service not found", text: "The endpoint address returned error 404. Check the ENDPOINT setting.", actions: ["retry", "dismiss"] };
+      }
+      if (status >= 500) {
+        return { title: "The AI service had a problem", text: `It returned error ${status}. This is usually temporary; retry in a moment.`, actions: ["retry", "edit", "dismiss"] };
+      }
+      return { title: "The AI service rejected the request", text: `It returned error ${status ?? "unknown"}. The details below may say why.`, actions: ["retry", "edit", "dismiss"] };
+    default:
+      return { title: "Something went wrong", text: "The reply couldn't be completed. Retry, or see the details below.", actions: ["retry", "edit", "dismiss"] };
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * Shared controls. Edit, regenerate, copy, the version switcher and notices
+ * are each built in one place, so they look and behave the same wherever
+ * they appear.
  * ------------------------------------------------------------------------ */
 const ICONS = {
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>',
@@ -294,6 +429,7 @@ const ICONS = {
   prev: '<path d="M15 6l-6 6 6 6"/>',
   next: '<path d="M9 6l6 6-6 6"/>',
   delete: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+  alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5h.01"/>',
 };
 
 const svg = (name) => `<svg aria-hidden="true" viewBox="0 0 24 24">${ICONS[name]}</svg>`;
@@ -368,10 +504,55 @@ function switcher(chat, node, disabled) {
   return wrap;
 }
 
-/* --------------------------------------------------------------------------
- * Message rendering
- * ------------------------------------------------------------------------ */
+function badge(text, variant) {
+  return el("span", `badge${variant ? ` badge--${variant}` : ""}`, text);
+}
 
+/**
+ * One notice component for every error/warning: error cards in the thread
+ * and notices above the composer.
+ * actions: [{ label, onClick, primary?, disabled? }]
+ */
+function noticeView({ kind = "error", tag, title, text, details, actions = [] }) {
+  const box = el("div", `notice notice--${kind}`);
+  const heading = el("p", "notice__title");
+  heading.innerHTML = svg("alert");
+  if (tag) heading.append(badge(tag, kind === "error" ? "danger" : "warning"));
+  heading.append(document.createTextNode(title));
+  box.append(heading);
+  if (text) box.append(el("p", "notice__text", text));
+  if (details) {
+    const more = el("details");
+    more.append(el("summary", "", "Details"), el("p", "", details));
+    box.append(more);
+  }
+  if (actions.length) {
+    const row = el("div", "notice__actions");
+    for (const action of actions) {
+      const button = el("button", `button button--small ${action.primary ? "button--accent" : "button--secondary"}`, action.label);
+      button.type = "button";
+      button.disabled = Boolean(action.disabled);
+      button.addEventListener("click", action.onClick);
+      row.append(button);
+      action.ref?.(button);
+    }
+    box.append(row);
+  }
+  return box;
+}
+
+/* --------------------------------------------------------------------------
+ * Screen-reader announcements (#sr-status live region)
+ * ------------------------------------------------------------------------ */
+/** Say something to screen readers once, in plain words. */
+function announce(text) {
+  els.srStatus.textContent = "";
+  requestAnimationFrame(() => { els.srStatus.textContent = text; });
+}
+
+/* --------------------------------------------------------------------------
+ * Content rendering
+ * ------------------------------------------------------------------------ */
 // Minimal fenced-code detection (```lang ... ```), only so code blocks get a
 // copy button. An unclosed fence (mid-stream) runs to the end of the text.
 const FENCE = /```([^\n`]*)\n([\s\S]*?)(?:```|$)/g;
@@ -400,6 +581,9 @@ function codeBlock(lang, code) {
   return block;
 }
 
+/* --------------------------------------------------------------------------
+ * Message rendering
+ * ------------------------------------------------------------------------ */
 function messageView(chat, node, isLast) {
   const article = el("article", `message message--${node.role}`);
   article.dataset.nodeId = node.id;
@@ -419,8 +603,9 @@ function messageView(chat, node, isLast) {
     return article;
   }
 
-  if (node.stopped) article.append(el("p", "message__note", "Stopped"));
-  if (node.error) article.append(el("p", "message__note", node.error));
+  if (node.error) article.append(errorCard(chat, node));
+  if (node.interrupted) article.append(interruptedCard(chat, node));
+  else if (node.stopped) article.append(el("p", "message__note", "Stopped"));
 
   const busy = Boolean(state.stream);
   const actions = el("div", "message-actions");
@@ -429,12 +614,12 @@ function messageView(chat, node, isLast) {
     actions.append(actionButton("edit", "Edit message", () => startEdit(node.id), { disabled: busy }));
   } else {
     if (node.content) actions.append(copyButton(() => node.content, "Copy response"));
-    if (isLast) actions.append(actionButton("regenerate", "Regenerate response", () => regenerate(chat, node), { disabled: busy }));
+    if (isLast && !node.error) actions.append(actionButton("regenerate", "Regenerate response", () => regenerate(chat, node), { disabled: busy }));
   }
-  article.append(actions);
+  if (actions.childElementCount) article.append(actions);
 
   // Chips appear only when the API returned suggestions (never generated here).
-  const chips = isLast && node.role === "assistant" && Array.isArray(node.suggestions)
+  const chips = isLast && node.role === "assistant" && !node.error && Array.isArray(node.suggestions)
     ? node.suggestions.filter((s) => typeof s === "string" && s.trim())
     : [];
   if (chips.length && !busy) {
@@ -450,6 +635,56 @@ function messageView(chat, node, isLast) {
     article.append(list);
   }
   return article;
+}
+
+function errorCard(chat, node) {
+  const error = node.error;
+  const info = describeError(error);
+  const user = chat.nodes[node.parentId];
+  const busy = Boolean(state.stream);
+  const text = error.draftRestored ? `${info.text} Your message is back in the input box.` : info.text;
+  const details = [error.code, error.status && `HTTP ${error.status}`, error.message].filter(Boolean).join(" · ");
+
+  let retryButton = null;
+  const actions = [];
+  if (info.actions.includes("retry")) actions.push({ label: "Retry", primary: true, disabled: busy, onClick: () => retry(chat, node), ref: (b) => { retryButton = b; } });
+  if (info.actions.includes("edit")) actions.push({ label: "Edit message", primary: !info.actions.includes("retry"), disabled: busy, onClick: () => startEdit(user.id) });
+  if (info.actions.includes("dismiss")) actions.push({ label: "Dismiss", disabled: busy, onClick: () => dismissError(chat, node) });
+
+  const card = noticeView({ kind: "error", tag: "Error", title: info.title, text, details, actions });
+
+  // Rate limits: hold Retry until the server's wait time has passed.
+  if (retryButton && error.retryAfter) {
+    const until = (error.at ?? 0) + error.retryAfter * 1000;
+    const tick = (first) => {
+      if (!first && !retryButton.isConnected) return; // card was re-rendered
+      const left = Math.ceil((until - Date.now()) / 1000);
+      if (left > 0) {
+        retryButton.disabled = true;
+        retryButton.textContent = `Retry in ${left}s`;
+        setTimeout(() => tick(false), 1000);
+      } else {
+        retryButton.disabled = busy;
+        retryButton.textContent = "Retry";
+      }
+    };
+    tick(true);
+  }
+  return card;
+}
+
+function interruptedCard(chat, node) {
+  return noticeView({
+    kind: "warning",
+    tag: "Interrupted",
+    title: "This reply was cut off. Resume or retry?",
+    text: "The page was closed or refreshed before the reply finished, so only part of it was saved. " +
+      "The same reply can't be resumed where it stopped; Retry asks again and keeps this partial reply as an earlier version.",
+    actions: [
+      { label: "Retry", primary: true, disabled: Boolean(state.stream), onClick: () => retry(chat, node) },
+      { label: "Keep as is", onClick: () => dismissInterrupted(chat, node) },
+    ],
+  });
 }
 
 function editForm(chat, node) {
@@ -663,7 +898,8 @@ NARROW_QUERY.addEventListener("change", () =>
   setSidebar(NARROW_QUERY.matches ? false : state.sidebarOpenDesktop));
 
 /* --------------------------------------------------------------------------
- * Composer: auto-grow, Enter to send, Shift+Enter for newline, Stop
+ * Composer: auto-grow, Enter to send, Shift+Enter for newline, Stop,
+ * draft persistence, oversized input, files
  * ------------------------------------------------------------------------ */
 function autoGrow(ta) {
   ta.style.height = "auto";
@@ -672,14 +908,51 @@ function autoGrow(ta) {
   ta.style.overflowY = ta.scrollHeight > max ? "auto" : "hidden";
 }
 
-function updateComposer() {
-  const streaming = Boolean(state.stream);
-  els.send.hidden = streaming;
-  els.stop.hidden = !streaming;
-  els.send.disabled = els.prompt.value.trim() === "";
+function setDraft(text) {
+  els.prompt.value = text;
+  autoGrow(els.prompt);
+  saveDraft();
+  updateComposer();
 }
 
-els.prompt.addEventListener("input", () => { autoGrow(els.prompt); updateComposer(); });
+/** After Retry/Edit, take a restored copy of the message back out of the input box. */
+function clearRestoredDraft(text) {
+  if (text != null && els.prompt.value === text) setDraft("");
+}
+
+function updateComposer() {
+  const streaming = Boolean(state.stream);
+  const length = els.prompt.value.length;
+  els.send.hidden = streaming;
+  els.stop.hidden = !streaming;
+  els.send.disabled = els.prompt.value.trim() === "" || length > MAX_INPUT_CHARS;
+  if (length > MAX_INPUT_CHARS) showTooLongNotice(length);
+  else if (noticeKind === "too-long") clearNotice();
+}
+
+/* Composer notices (one at a time): too-long input, file problems. */
+let noticeKind = null;
+function showNotice(kind, options) {
+  noticeKind = kind;
+  els.notice.replaceChildren(noticeView(options));
+}
+
+function clearNotice() {
+  noticeKind = null;
+  els.notice.replaceChildren();
+}
+
+function showTooLongNotice(length) {
+  showNotice("too-long", {
+    kind: "error",
+    tag: "Error",
+    title: "Your message is too long",
+    text: `It has ${length.toLocaleString()} characters; the limit is ${MAX_INPUT_CHARS.toLocaleString()}. Shorten it or split it into several messages. Nothing has been sent.`,
+    actions: [{ label: "Edit message", primary: true, onClick: () => els.prompt.focus() }],
+  });
+}
+
+els.prompt.addEventListener("input", () => { autoGrow(els.prompt); saveDraft(); updateComposer(); });
 
 els.prompt.addEventListener("keydown", (e) => {
   // isComposing: don't send while an IME is composing (e.g. Japanese input).
@@ -693,8 +966,9 @@ els.composer.addEventListener("submit", (e) => {
   e.preventDefault();
   const text = els.prompt.value.trim();
   if (!text || state.stream) return; // the draft is kept while a reply streams
-  els.prompt.value = "";
-  autoGrow(els.prompt);
+  if (text.length > MAX_INPUT_CHARS) return showTooLongNotice(text.length);
+  setDraft("");
+  if (noticeKind === "file") clearNotice();
   send(text);
 });
 
@@ -703,11 +977,97 @@ els.stop.addEventListener("click", () => {
   els.prompt.focus();
 });
 
+/* Files: text and code files are added to the message as fenced blocks;
+   anything else gets a clear "not supported" notice. */
+const extensionOf = (name) => (name.includes(".") ? name.split(".").pop().toLowerCase() : "");
+const isTextFile = (file) =>
+  TEXT_FILE_EXTENSIONS.has(extensionOf(file.name)) ||
+  (file.type.startsWith("text/") && !extensionOf(file.name));
+
+function describeFileType(file) {
+  const ext = extensionOf(file.name);
+  if (file.type.startsWith("image/")) return `${ext.toUpperCase() || "image"} image`;
+  if (file.type.startsWith("audio/")) return "audio file";
+  if (file.type.startsWith("video/")) return "video file";
+  if (ext === "pdf") return "PDF document";
+  if (["doc", "docx", "odt", "rtf", "pages"].includes(ext)) return "word-processor document";
+  if (["xls", "xlsx", "ods", "numbers"].includes(ext)) return "spreadsheet";
+  if (["zip", "gz", "tar", "rar", "7z"].includes(ext)) return "archive";
+  return ext ? `.${ext} file` : "file of an unknown type";
+}
+
+async function addFiles(fileList) {
+  const files = [...fileList];
+  if (!files.length) return;
+  const unsupported = files.filter((f) => !isTextFile(f));
+  const tooBig = files.filter((f) => isTextFile(f) && f.size > MAX_FILE_BYTES);
+  const usable = files.filter((f) => isTextFile(f) && f.size <= MAX_FILE_BYTES);
+
+  for (const file of usable) {
+    const content = await file.text();
+    const block = `${file.name}:\n\`\`\`${extensionOf(file.name)}\n${content.replace(/\n$/, "")}\n\`\`\``;
+    const draft = els.prompt.value.replace(/\s+$/, "");
+    setDraft(draft ? `${draft}\n\n${block}` : block);
+  }
+
+  if (unsupported.length || tooBig.length) {
+    const lines = [
+      ...unsupported.map((f) => `"${f.name}" is a ${describeFileType(f)}, which this chat can't read.`),
+      ...tooBig.map((f) => `"${f.name}" is too large (${Math.ceil(f.size / 1024)} KB; the limit is ${MAX_FILE_BYTES / 1024} KB).`),
+    ];
+    showNotice("file", {
+      kind: "error",
+      tag: "Error",
+      title: unsupported.length ? "File type not supported" : "File too large",
+      text: `${lines.join(" ")} You can add text and code files, such as .txt, .md, .csv, .json or source code.`,
+      actions: [{ label: "Dismiss", onClick: () => { clearNotice(); els.prompt.focus(); } }],
+    });
+  } else if (noticeKind === "file") {
+    clearNotice();
+  }
+  els.prompt.focus();
+}
+
+els.attach.addEventListener("click", () => els.fileInput.click());
+els.fileInput.addEventListener("change", () => {
+  addFiles(els.fileInput.files);
+  els.fileInput.value = "";
+});
+els.composerInner.addEventListener("dragover", (e) => {
+  if (![...e.dataTransfer.types].includes("Files")) return;
+  e.preventDefault();
+  els.composerInner.setAttribute("data-dragover", "");
+});
+els.composerInner.addEventListener("dragleave", () => els.composerInner.removeAttribute("data-dragover"));
+els.composerInner.addEventListener("drop", (e) => {
+  els.composerInner.removeAttribute("data-dragover");
+  if (!e.dataTransfer.files.length) return;
+  e.preventDefault();
+  addFiles(e.dataTransfer.files);
+});
+els.prompt.addEventListener("paste", (e) => {
+  if (!e.clipboardData?.files.length) return; // ordinary text paste
+  e.preventDefault();
+  addFiles(e.clipboardData.files);
+});
+
+/* --------------------------------------------------------------------------
+ * Online / offline
+ * ------------------------------------------------------------------------ */
+function updateOnline() {
+  els.offline.hidden = navigator.onLine;
+}
+
+window.addEventListener("online", () => { updateOnline(); announce("Back online"); });
+window.addEventListener("offline", () => { updateOnline(); announce("You're offline"); });
+
 /* --------------------------------------------------------------------------
  * Startup
  * ------------------------------------------------------------------------ */
 load();
+updateOnline();
 setSidebar(!NARROW_QUERY.matches);
+try { setDraft(localStorage.getItem(DRAFT_KEY) || ""); } catch { /* no saved draft */ }
 renderChatList();
 renderMessages({ scroll: "bottom" });
 updateComposer();

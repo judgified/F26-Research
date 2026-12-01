@@ -9,6 +9,13 @@ Single-page AI chat app (HTML, CSS, vanilla JS, no build step). It is built sect
   - Stop keeps the partial answer. Every response and every fenced code block has a copy button.
   - While a reply streams, the view follows it unless you scroll up. A "Jump to latest" button brings you back.
   - Suggestion chips appear only when the API returns them.
+- **Error handling:**
+  - Every failure shows a plain-language card in the thread with the actions that make sense: **Retry**, **Edit message** and **Dismiss**. The failures covered are offline, network, timeout, rate limit (Retry waits out `Retry-After`), request too large, auth/404/5xx and other HTTP errors, an empty reply, and an unreadable reply. A "Details" line shows the technical error.
+  - The failed message stays in the thread and is also put back in the input box (if that's empty). Dismiss removes the failed turn and leaves the message in the input box. The unsent draft is saved, so it survives a refresh.
+  - An offline banner appears when the browser goes offline.
+  - A reply cut off by a page refresh is restored with an "Interrupted" card offering Retry or "Keep as is". The same reply can't be resumed, so Retry asks again and keeps the partial reply as an earlier version.
+  - Messages over 20,000 characters (`MAX_INPUT_CHARS` in `app.js`) aren't sent, and a notice explains why.
+  - The paperclip, drag-and-drop and paste accept text and code files (up to 200 KB), which are added to the message as code blocks. Other file types get a "File type not supported" notice.
 - **Model integration:** `api.js`.
 
 ## Running it
@@ -41,7 +48,10 @@ Mock mode returns fake streamed text with no network calls. It is **on by defaul
 - Add `?mock=1` or `?mock=0` to the page URL.
 - Call `configure({ MOCK: false })` at runtime.
 
-To test error states in the UI, set `MOCK_ERROR` to a code such as `"rate_limit"`, and adjust `MOCK_DELAY_MS` to control the token speed.
+These settings control mock behavior:
+
+- **`MOCK_ERROR`** makes every request fail with one error. The values are `"network"`, `"timeout"`, `"rate_limit"`, `"too_large"`, `"http"` (500), `"auth"` (401), `"empty_response"` and `"bad_response"`.
+- **`MOCK_DELAY_MS`** controls the token speed.
 
 ## Function contract
 
@@ -63,6 +73,7 @@ const result = await sendToModel(messages, { signal, onToken });
 | `network` | The request failed or the connection dropped. |
 | `timeout` | No data arrived within `TIMEOUT_MS`, either before the first byte or between stream chunks. |
 | `rate_limit` | HTTP 429. `retryAfter` is in seconds, when the server provides it. |
+| `too_large` | HTTP 413: the request is too big for the server. |
 | `http` | Any other non-2xx response; see `status`. Also used for in-stream error events. |
 | `empty_response` | The request succeeded but contained no text. |
 | `bad_response` | The response body could not be parsed. |

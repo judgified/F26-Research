@@ -42,7 +42,7 @@ export const CONFIG = {
 
   // Mock-only knobs, for exercising the UI.
   MOCK_DELAY_MS: 40,   // delay between fake tokens
-  MOCK_ERROR: null,    // e.g. "rate_limit", "network", "timeout", "http", "empty_response"
+  MOCK_ERROR: null,    // e.g. "rate_limit", "network", "timeout", "http", "empty_response", "too_large"
 };
 
 // URL override for mock mode (browser only): ?mock=1 or ?mock=0
@@ -67,6 +67,7 @@ export function configure(overrides) {
  *   "network"        request could not be sent or the connection dropped
  *   "timeout"        no data within CONFIG.TIMEOUT_MS
  *   "rate_limit"     HTTP 429 (see `retryAfter`, in seconds, if the server sent it)
+ *   "too_large"      HTTP 413: the request (conversation) is too big for the server
  *   "http"           any other non-2xx status (see `status`)
  *   "empty_response" the request succeeded but contained no text
  *   "bad_response"   the body could not be parsed as a chat completion
@@ -208,6 +209,9 @@ async function httpError(res) {
     const retryAfter = Number(res.headers.get("retry-after")) || null;
     return new ModelError("rate_limit", `Rate limited (429)${detail ? `: ${detail}` : ""}`, { status: 429, retryAfter });
   }
+  if (res.status === 413) {
+    return new ModelError("too_large", `Request too large (413)${detail ? `: ${detail}` : ""}`, { status: 413 });
+  }
   return new ModelError("http", `HTTP ${res.status}${detail ? `: ${detail}` : ""}`, { status: res.status });
 }
 
@@ -329,8 +333,10 @@ function mockError(code) {
   const samples = {
     network: new ModelError("network", "Mock network error"),
     timeout: new ModelError("timeout", `Mock timeout after ${CONFIG.TIMEOUT_MS} ms`),
-    rate_limit: new ModelError("rate_limit", "Mock rate limit (429)", { status: 429, retryAfter: 10 }),
+    rate_limit: new ModelError("rate_limit", "Mock rate limit (429)", { status: 429, retryAfter: 5 }),
+    too_large: new ModelError("too_large", "Mock request too large (413)", { status: 413 }),
     http: new ModelError("http", "Mock HTTP 500", { status: 500 }),
+    auth: new ModelError("http", "Mock HTTP 401: invalid API key", { status: 401 }),
     empty_response: new ModelError("empty_response", "Mock empty response"),
     bad_response: new ModelError("bad_response", "Mock unparsable response"),
   };

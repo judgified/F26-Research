@@ -14,7 +14,13 @@
   --color-accent: #2f5bea;
   --color-accent-text: #ffffff;
   --color-user-bubble: #e9eefc;
+  --color-accent-soft: #e8eefd;
   --color-danger: #c62828;
+  --color-danger-soft: #fdeceb;
+  --color-danger-border: #f3c1bc;
+  --color-warning: #7a5200;
+  --color-warning-soft: #fff5d9;
+  --color-warning-border: #ecd189;
   --color-scrim: rgb(0 0 0 / 0.4);
   --color-focus: #2f5bea;
 
@@ -263,8 +269,10 @@ svg {
   transition: background var(--transition-fast);
 }
 
-.button--primary { background: var(--color-bg); border-color: var(--color-border); }
-.button--primary:hover, .button--ghost:hover { background: var(--color-surface-hover); }
+.button:disabled { opacity: 0.5; cursor: default; }
+.button--secondary { background: var(--color-bg); border-color: var(--color-border); }
+.button--secondary:hover:not(:disabled),
+.button--ghost:hover:not(:disabled) { background: var(--color-surface-hover); }
 .button--accent { background: var(--color-accent); color: var(--color-accent-text); }
 .button--accent:hover { filter: brightness(1.1); }
 .button--small { padding: var(--space-1) var(--space-3); font-size: var(--font-size-small); }
@@ -305,6 +313,79 @@ svg {
 .action-button:disabled { opacity: 0.35; cursor: default; }
 .action-button[data-done] { color: var(--color-accent); }
 .action-button--danger:hover:not(:disabled) { color: var(--color-danger); }
+
+/* Badges */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-active);
+  color: var(--color-text-muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.badge--warning { background: var(--color-warning-soft); color: var(--color-warning); }
+.badge--danger { background: var(--color-danger); color: var(--color-bg); }
+
+/* Notices: error cards in the thread and notices above the composer */
+.notice {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  font-size: var(--font-size-small);
+  white-space: normal;
+}
+
+.notice--error { background: var(--color-danger-soft); border-color: var(--color-danger-border); }
+.notice--warning { background: var(--color-warning-soft); border-color: var(--color-warning-border); }
+
+.notice__title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--font-size-base);
+  font-weight: 600;
+}
+
+.notice--error .notice__title { color: var(--color-danger); }
+.notice--warning .notice__title { color: var(--color-warning); }
+.notice__text { margin: 0; }
+
+.notice__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.notice details { color: var(--color-text-muted); }
+.notice summary { cursor: pointer; width: fit-content; }
+.notice details p { margin: var(--space-1) 0 0; font-family: var(--font-mono); font-size: 0.75rem; overflow-wrap: anywhere; }
+
+/* Banner under the top bar (offline) */
+.banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--color-warning-border);
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+  font-size: var(--font-size-small);
+  text-align: center;
+}
+
+.banner[hidden] { display: none; }
+.banner svg { width: 1rem; height: 1rem; }
 
 /* ==========================================================================
    Main column: top bar, scrollable messages, composer pinned to the bottom
@@ -504,6 +585,13 @@ svg {
   padding: 0 var(--space-4) calc(var(--space-2) + env(safe-area-inset-bottom));
 }
 
+.composer__notice {
+  max-width: var(--content-max-width);
+  margin: 0 auto;
+}
+
+.composer__notice:not(:empty) { margin-bottom: var(--space-2); }
+
 .composer__inner {
   display: flex;
   align-items: flex-end;
@@ -517,6 +605,7 @@ svg {
 }
 
 .composer__inner:focus-within { border-color: var(--color-focus); }
+.composer__inner[data-dragover] { border-style: dashed; border-color: var(--color-accent); background: var(--color-accent-soft); }
 
 .composer textarea {
   flex: 1;
@@ -529,6 +618,9 @@ svg {
   background: transparent;
   overflow-y: hidden; /* app.js switches to auto once max height is reached */
 }
+
+#attach { color: var(--color-text-muted); }
+#attach:hover { color: var(--color-text); }
 
 .icon-button--send {
   background: var(--color-accent);
