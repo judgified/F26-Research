@@ -5,6 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Chat</title>
   <link rel="icon" href="data:,">
+  <!-- Apply the saved theme before first paint so there's no light/dark flash. -->
+  <script>
+    (function () {
+      var pref = "system";
+      try { pref = localStorage.getItem("chat-app:theme") || "system"; } catch (e) {}
+      var dark = pref === "dark" || (pref === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+      document.documentElement.dataset.theme = dark ? "dark" : "light";
+    })();
+  </script>
+  <!-- Markdown and syntax highlighting. The app falls back to plain text if these fail to load. -->
+  <script defer src="https://cdn.jsdelivr.net/npm/markdown-it@14.1.0/dist/markdown-it.min.js"
+          integrity="sha384-wLhprpjsmjc/XYIcF+LpMxd8yS1gss6jhevOp6F6zhiIoFK6AmHtm4bGKtehTani"
+          crossorigin="anonymous"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11.10.0/highlight.min.js"
+          integrity="sha384-GdEWAbCjn+ghjX0gLx7/N1hyTVmPAjdC2OvoAA0RyNcAOhqwtT8qnbCxWle2+uJX"
+          crossorigin="anonymous"></script>
   <link rel="stylesheet" href="styles.css">
   <script type="module" src="app.js"></script>
 </head>
@@ -28,12 +44,12 @@
 
       <div class="sidebar__search">
         <label class="visually-hidden" for="chat-search">Search chats</label>
-        <input type="search" id="chat-search" placeholder="Search chats" autocomplete="off">
+        <input type="search" class="input" id="chat-search" placeholder="Search chats" autocomplete="off">
       </div>
 
       <nav class="sidebar__history" aria-label="Chat history">
         <ul class="chat-list" id="chat-list"></ul>
-        <p class="chat-list__empty" id="chat-list-empty" hidden>No chats found</p>
+        <p class="empty-state empty-state--compact" id="chat-list-empty" hidden></p>
       </nav>
 
       <div class="sidebar__footer">
@@ -68,7 +84,10 @@
 
       <section class="messages" id="messages" role="log" aria-label="Messages">
         <div class="messages__inner" id="messages-inner">
-          <p class="messages__empty" id="messages-empty">Send a message to start the conversation.</p>
+          <div class="empty-state" id="messages-empty">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4z"/></svg>
+            <p>Send a message to start the conversation.</p>
+          </div>
         </div>
       </section>
 
@@ -111,6 +130,16 @@
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
       </button>
     </div>
+
+    <section class="dialog__section" aria-labelledby="settings-theme">
+      <h3 id="settings-theme">Appearance</h3>
+      <fieldset class="segmented" id="theme-options">
+        <legend class="visually-hidden">Theme</legend>
+        <label><input type="radio" name="theme" value="system"> System</label>
+        <label><input type="radio" name="theme" value="light"> Light</label>
+        <label><input type="radio" name="theme" value="dark"> Dark</label>
+      </fieldset>
+    </section>
 
     <section class="dialog__section" aria-labelledby="settings-model">
       <h3 id="settings-model">Model</h3>

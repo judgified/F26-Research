@@ -24,6 +24,10 @@ Single-page AI chat app (HTML, CSS, vanilla JS, no build step). It is built sect
   - Replies are badged **Regenerated** or **Reply to edited message**, and edited user messages are badged **Edited**.
   - A footer note says AI can make mistakes. Settings explains, in plain language, where chats are stored and what is sent to the provider.
   - Sources are shown only if the API returns them: `[n]` markers in the text become links to a numbered sources list.
+- **Visual design:**
+  - One design system of CSS variables (colors, spacing scale, type scale, radii, shadows) at the top of `styles.css`.
+  - Light and dark themes follow the system setting by default and can be changed in Settings.
+  - Replies render as markdown with syntax-highlighted code blocks. The libraries are markdown-it and highlight.js, loaded from jsDelivr with SRI hashes. If they fail to load, replies fall back to plain text.
 - **Model integration:** `api.js`.
 
 ## Running it
@@ -56,7 +60,7 @@ Mock mode returns fake streamed text with no network calls. It is **on by defaul
 - Add `?mock=1` or `?mock=0` to the page URL.
 - Call `configure({ MOCK: false })` at runtime.
 
-Mock replies include a code block, two citations and two suggestions, so every part of the UI can be tested.
+Mock replies include markdown, a code block, two citations and two suggestions, so every part of the UI can be tested.
 
 These settings control mock behavior:
 

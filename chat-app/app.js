@@ -19,17 +19,19 @@
  * screen readers in plain words), Stopped and Error states, model name and
  * mode in the header, badges on edited/regenerated replies, and sources.
  *
- * Markdown and theming belong to a later section.
+ * The model is a black box: replies are shown as received, never altered.
  */
 import { sendToModel, CONFIG } from "./api.js";
 
 // Must match the max-width in the @media rule in styles.css.
 const NARROW_QUERY = window.matchMedia("(max-width: 768px)");
 const REDUCED_MOTION = window.matchMedia("(prefers-reduced-motion: reduce)");
+const DARK_QUERY = window.matchMedia("(prefers-color-scheme: dark)");
 
 const NEW_CHAT_TITLE = "New chat";
 const STORAGE_KEY = "chat-app:v1";
 const DRAFT_KEY = "chat-app:draft";
+const THEME_KEY = "chat-app:theme"; // also read by the inline script in index.html
 
 const MAX_INPUT_CHARS = 20000;      // longest message the composer will send
 const MAX_FILE_BYTES = 200 * 1024;  // largest text file that can be added
@@ -631,18 +633,72 @@ function announce(text) {
 }
 
 /* --------------------------------------------------------------------------
- * Content rendering
+ * Content rendering: markdown (markdown-it + highlight.js from the CDN) for
+ * replies, plain text for user messages. Without the libraries, replies
+ * fall back to plain text with code blocks.
  * ------------------------------------------------------------------------ */
+let markdown = null;
+function getMarkdown() {
+  if (markdown || !window.markdownit) return markdown;
+  // html: false escapes any raw HTML in replies; markdown-it also refuses
+  // javascript:, vbscript:, file: and data: links.
+  markdown = window.markdownit({ html: false, linkify: true, highlight: (code, lang) => highlight(code, lang) });
+  const renderToken = (tokens, idx, options, env, self) => self.renderToken(tokens, idx, options);
+  const linkOpen = markdown.renderer.rules.link_open || renderToken;
+  markdown.renderer.rules.link_open = (tokens, idx, options, env, self) => {
+    tokens[idx].attrSet("target", "_blank");
+    tokens[idx].attrSet("rel", "noopener noreferrer");
+    return linkOpen(tokens, idx, options, env, self);
+  };
+  // Images in replies become links, so the page never loads remote images on its own.
+  markdown.renderer.rules.image = (tokens, idx) => {
+    const token = tokens[idx];
+    const src = markdown.utils.escapeHtml(token.attrGet("src") || "");
+    const alt = markdown.utils.escapeHtml(token.content || "image");
+    return `<a href="${src}" target="_blank" rel="noopener noreferrer">Image: ${alt}</a>`;
+  };
+  return markdown;
+}
+
+/** Highlighted HTML for code, or "" to let the caller escape it as plain text. */
+function highlight(code, lang) {
+  if (!window.hljs) return "";
+  try {
+    if (lang && window.hljs.getLanguage(lang)) {
+      return window.hljs.highlight(code, { language: lang, ignoreIllegals: true }).value;
+    }
+    return window.hljs.highlightAuto(code).value;
+  } catch {
+    return "";
+  }
+}
+
 function renderReply(container, text, sources, nodeId) {
-  renderBody(container, text);
+  const md = getMarkdown();
+  if (!md) return renderPlain(container, text);
+  container.className = "message__body markdown";
+  container.innerHTML = md.render(text);
+  for (const pre of container.querySelectorAll("pre")) {
+    const code = pre.querySelector("code");
+    const lang = code?.className.match(/language-(\S+)/)?.[1] ?? "";
+    const block = codeBlockShell(lang, () => code?.textContent ?? "");
+    pre.replaceWith(block);
+    block.append(pre);
+  }
+  for (const table of container.querySelectorAll("table")) {
+    const wrap = el("div", "table-wrap");
+    table.replaceWith(wrap);
+    wrap.append(table);
+  }
   if (sources.length) linkCitations(container, sources.length, nodeId);
 }
 
-// Minimal fenced-code detection (```lang ... ```), only so code blocks get a
-// copy button. An unclosed fence (mid-stream) runs to the end of the text.
+// Minimal fenced-code detection (```lang ... ```) for plain-text rendering.
+// An unclosed fence (mid-stream) runs to the end of the text.
 const FENCE = /```([^\n`]*)\n([\s\S]*?)(?:```|$)/g;
 
-function renderBody(container, text) {
+function renderPlain(container, text) {
+  container.className = "message__body message__body--plain";
   const parts = [];
   let last = 0;
   for (const match of text.matchAll(FENCE)) {
@@ -656,13 +712,23 @@ function renderBody(container, text) {
   container.replaceChildren(...parts);
 }
 
-function codeBlock(lang, code) {
+function codeBlockShell(lang, getCode) {
   const block = el("div", "code-block");
   const header = el("div", "code-block__header");
-  header.append(el("span", "", lang || "code"), copyButton(() => code, "Copy code"));
+  header.append(el("span", "", lang || "code"), copyButton(getCode, "Copy code"));
+  block.append(header);
+  return block;
+}
+
+function codeBlock(lang, code) {
+  const block = codeBlockShell(lang, () => code);
   const pre = el("pre");
-  pre.append(el("code", "", code));
-  block.append(header, pre);
+  const codeEl = el("code", "hljs");
+  const html = highlight(code, lang);
+  if (html) codeEl.innerHTML = html;
+  else codeEl.textContent = code;
+  pre.append(codeEl);
+  block.append(pre);
   return block;
 }
 
@@ -749,7 +815,7 @@ function messageView(chat, node, isLast) {
   const sources = sourceList(node.sources);
   if (node.content || node.role === "user") {
     const body = el("div", "message__body");
-    if (node.role === "user") renderBody(body, node.content);
+    if (node.role === "user") renderPlain(body, node.content);
     else renderReply(body, node.content, sources, node.id);
     article.append(body);
   }
@@ -855,7 +921,7 @@ function editForm(chat, node) {
   ta.rows = 1;
   ta.setAttribute("aria-label", "Edit message");
   const buttons = el("div", "message-edit__buttons");
-  const cancel = el("button", "button button--ghost button--small", "Cancel");
+  const cancel = el("button", "button button--secondary button--small", "Cancel");
   cancel.type = "button";
   const submit = el("button", "button button--accent button--small", "Send");
   submit.type = "submit";
@@ -968,7 +1034,10 @@ function renderChatList() {
     .filter((c) => !query || chatMatches(c, query));
 
   els.list.replaceChildren(...visible.map(chatListItem));
-  els.listEmpty.hidden = visible.length > 0 || state.chats.length === 0;
+  els.listEmpty.hidden = visible.length > 0;
+  els.listEmpty.textContent = state.chats.length === 0
+    ? "No chats yet. Your conversations will appear here."
+    : `No chats match "${els.search.value.trim()}".`;
   els.title.textContent = currentChat()?.title ?? NEW_CHAT_TITLE;
 
   const input = els.list.querySelector(".chat-item__rename");
@@ -1235,7 +1304,7 @@ window.addEventListener("online", () => { updateOnline(); announce("Back online"
 window.addEventListener("offline", () => { updateOnline(); announce("You're offline"); });
 
 /* --------------------------------------------------------------------------
- * Model info and settings
+ * Model info, theme, settings
  * ------------------------------------------------------------------------ */
 function providerName() {
   if (CONFIG.MOCK) return "none (mock mode runs entirely in your browser)";
@@ -1254,8 +1323,29 @@ function renderModelInfo() {
   $("settings-provider-inline").textContent = providerName();
 }
 
+function themePreference() {
+  try { return localStorage.getItem(THEME_KEY) || "system"; } catch { return "system"; }
+}
+
+function applyTheme() {
+  const pref = themePreference();
+  const dark = pref === "dark" || (pref === "system" && DARK_QUERY.matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  for (const radio of document.querySelectorAll('input[name="theme"]')) radio.checked = radio.value === pref;
+}
+
+DARK_QUERY.addEventListener("change", applyTheme);
+
+for (const radio of document.querySelectorAll('input[name="theme"]')) {
+  radio.addEventListener("change", () => {
+    try { localStorage.setItem(THEME_KEY, radio.value); } catch { /* still applies for this visit */ }
+    applyTheme();
+  });
+}
+
 els.openSettings.addEventListener("click", () => {
   renderModelInfo();
+  applyTheme();
   if (NARROW_QUERY.matches) setSidebar(false);
   els.settings.showModal();
 });
@@ -1267,6 +1357,7 @@ els.settings.addEventListener("close", () => els.openSettings.focus());
 /* --------------------------------------------------------------------------
  * Startup
  * ------------------------------------------------------------------------ */
+applyTheme();
 load();
 renderModelInfo();
 updateOnline();

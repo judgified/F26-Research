@@ -314,16 +314,22 @@ async function mockSend(messages, signal, emit, status) {
   const last = [...messages].reverse().find((m) => m.role === "user");
   const prompt = typeof last?.content === "string" ? last.content : "";
   const n = ++mockCount;
-  // [n] citation markers match `citations` below.
+  // Markdown that exercises the renderer: heading, emphasis, list, table,
+  // link, code block, and [n] citation markers matching `citations` below.
   const reply =
-    `Mock reply #${n} (mock mode is on). You said: "${prompt.slice(0, 80)}". ` +
-    `This conversation branch has ${messages.length} message(s) so far [1].\n\n` +
-    "Text arrives in small pieces to simulate streaming, so you can test the " +
-    "interface without calling a real model [2]. Here is a code block to try the copy button:\n\n" +
+    `## Mock reply #${n}\n\n` +
+    `Mock mode is on. You said: *"${prompt.slice(0, 80).replace(/[*_`]/g, "")}"*. ` +
+    `This branch has **${messages.length} message(s)** so far [1].\n\n` +
+    "Text arrives in small pieces to simulate streaming, so you can test the interface " +
+    "without calling a real model [2]. Things to try:\n\n" +
+    "- **Copy** this reply or the code block below\n" +
+    "- *Regenerate* it to get version 2/2\n" +
+    "- Edit your message to start a new branch\n\n" +
+    "| State | Meaning |\n|---|---|\n| Writing | Text is arriving |\n| Stopped | You stopped it |\n\n" +
     "```js\n" +
-    `function mockReply() {\n  return ${n};\n}\n` +
+    `// Mock code block #${n}\nfunction mockReply(name = "world") {\n  const greeting = \`Hello, \${name}!\`;\n  return { reply: ${n}, greeting };\n}\n` +
     "```\n\n" +
-    "That's the end of this mock reply.";
+    "More about the format: [Markdown guide](https://www.markdownguide.org/basic-syntax/).";
 
   const delay = (ms) => new Promise((resolve) => {
     const t = setTimeout(resolve, ms);
