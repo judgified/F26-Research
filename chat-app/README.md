@@ -16,6 +16,14 @@ Single-page AI chat app (HTML, CSS, vanilla JS, no build step). It is built sect
   - A reply cut off by a page refresh is restored with an "Interrupted" card offering Retry or "Keep as is". The same reply can't be resumed, so Retry asks again and keeps the partial reply as an earlier version.
   - Messages over 20,000 characters (`MAX_INPUT_CHARS` in `app.js`) aren't sent, and a notice explains why.
   - The paperclip, drag-and-drop and paste accept text and code files (up to 200 KB), which are added to the message as code blocks. Other file types get a "File type not supported" notice.
+- **Response transparency:**
+  - While a reply is in progress it shows one of three animated states with rotating phrases: **Sending**, **Thinking** and **Writing**. Finished replies can show **Stopped** or an **Error** card.
+  - Screen readers hear the plain state names through a live region.
+  - With `prefers-reduced-motion`, animations and phrase rotation stop.
+  - The header always shows the model name and mode: Mock mode, Live, or Live · streaming.
+  - Replies are badged **Regenerated** or **Reply to edited message**, and edited user messages are badged **Edited**.
+  - A footer note says AI can make mistakes. Settings explains, in plain language, where chats are stored and what is sent to the provider.
+  - Sources are shown only if the API returns them: `[n]` markers in the text become links to a numbered sources list.
 - **Model integration:** `api.js`.
 
 ## Running it
@@ -48,20 +56,27 @@ Mock mode returns fake streamed text with no network calls. It is **on by defaul
 - Add `?mock=1` or `?mock=0` to the page URL.
 - Call `configure({ MOCK: false })` at runtime.
 
+Mock replies include a code block, two citations and two suggestions, so every part of the UI can be tested.
+
 These settings control mock behavior:
 
 - **`MOCK_ERROR`** makes every request fail with one error. The values are `"network"`, `"timeout"`, `"rate_limit"`, `"too_large"`, `"http"` (500), `"auth"` (401), `"empty_response"` and `"bad_response"`.
+- **`MOCK_SEND_MS`** and **`MOCK_THINK_MS`** control how long the Sending and Thinking states last.
 - **`MOCK_DELAY_MS`** controls the token speed.
 
 ## Function contract
 
 ```js
-const result = await sendToModel(messages, { signal, onToken });
+const result = await sendToModel(messages, { signal, onToken, onStatus });
 ```
 
 - **`messages`** is an array of `{ role, content }` objects in OpenAI format. They are sent unchanged.
 - **`signal`** (optional) is an `AbortSignal`. When the request is aborted, the call **resolves** (it does not reject) with `aborted: true` and the partial text received so far.
 - **`onToken(token, fullText)`** (optional) is called for each new piece of text. A non-streamed reply calls it once with the whole text.
+- **`onStatus(status)`** (optional) reports progress, each status at most once:
+  - `"sending"` when the request starts,
+  - `"thinking"` when the server has answered but no text has arrived,
+  - `"writing"` at the first piece of text.
 - **The return value** has this shape: `{ text, aborted, streamed, finishReason, sources, suggestions }`.
   - `sources` contains any citation fields the API returned (`citations`, `search_results`, `sources`, and `annotations`), passed through untouched, or `null` if there were none.
   - `suggestions` is the response's top-level `suggestions` field (follow-up prompts), passed through untouched, or `null`. The UI shows its string items as chips. Mock mode returns two.

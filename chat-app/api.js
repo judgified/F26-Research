@@ -42,6 +42,8 @@ export const CONFIG = {
 
   // Mock-only knobs, for exercising the UI.
   MOCK_DELAY_MS: 40,   // delay between fake tokens
+  MOCK_SEND_MS: 400,   // simulated time before the "server" answers ("sending")
+  MOCK_THINK_MS: 1200, // simulated time before the first token ("thinking")
   MOCK_ERROR: null,    // e.g. "rate_limit", "network", "timeout", "http", "empty_response", "too_large"
 };
 
@@ -99,6 +101,10 @@ export class ModelError extends Error {
  * @param {(token: string, fullText: string) => void} [opts.onToken]
  *        Called for each new piece of text. Non-streamed replies call it once
  *        with the whole text.
+ * @param {(status: "sending"|"thinking"|"writing") => void} [opts.onStatus]
+ *        Progress of the request: "sending" when it starts, "thinking" once
+ *        the server has answered but no text has arrived yet, "writing" at
+ *        the first piece of text. Each status is reported at most once.
  * @returns {Promise<{text: string, aborted: boolean, streamed: boolean,
  *                    finishReason: string|null, sources: object|null,
  *                    suggestions: any[]|null}>}
@@ -109,21 +115,32 @@ export class ModelError extends Error {
  *        (follow-up prompts) if the API sent one, unmodified, or null.
  * @throws {ModelError}
  */
-export async function sendToModel(messages, { signal, onToken } = {}) {
+export async function sendToModel(messages, { signal, onToken, onStatus } = {}) {
   if (!Array.isArray(messages)) {
     throw new ModelError("config", "messages must be an array");
   }
-  const emit = typeof onToken === "function" ? onToken : () => {};
+  const reported = new Set();
+  const status = (s) => {
+    if (reported.has(s) || typeof onStatus !== "function") return;
+    reported.add(s);
+    onStatus(s);
+  };
+  const emit = (token, full) => {
+    status("thinking");
+    status("writing");
+    if (typeof onToken === "function") onToken(token, full);
+  };
+  status("sending");
   return CONFIG.MOCK
-    ? mockSend(messages, signal, emit)
-    : realSend(messages, signal, emit);
+    ? mockSend(messages, signal, emit, status)
+    : realSend(messages, signal, emit, status);
 }
 
 /* ========================================================================== *
  *  REAL MODE: OpenAI-compatible HTTP                                         *
  * ========================================================================== */
 
-async function realSend(messages, signal, emit) {
+async function realSend(messages, signal, emit, status) {
   const result = { text: "", aborted: false, streamed: false, finishReason: null, sources: null, suggestions: null };
   if (signal?.aborted) return { ...result, aborted: true };
 
@@ -156,6 +173,7 @@ async function realSend(messages, signal, emit) {
     }
 
     if (!res.ok) throw await httpError(res);
+    status("thinking");
 
     const type = res.headers.get("content-type") || "";
     if (type.includes("text/event-stream") && res.body) {
@@ -291,16 +309,17 @@ function collectSources(topLevel, annotations) {
 
 let mockCount = 0; // numbers mock replies so regenerated versions differ
 
-async function mockSend(messages, signal, emit) {
+async function mockSend(messages, signal, emit, status) {
   const result = { text: "", aborted: false, streamed: true, finishReason: null, sources: null, suggestions: null };
   const last = [...messages].reverse().find((m) => m.role === "user");
   const prompt = typeof last?.content === "string" ? last.content : "";
   const n = ++mockCount;
+  // [n] citation markers match `citations` below.
   const reply =
     `Mock reply #${n} (mock mode is on). You said: "${prompt.slice(0, 80)}". ` +
-    `This conversation branch has ${messages.length} message(s) so far.\n\n` +
+    `This conversation branch has ${messages.length} message(s) so far [1].\n\n` +
     "Text arrives in small pieces to simulate streaming, so you can test the " +
-    "interface without calling a real model. Here is a code block to try the copy button:\n\n" +
+    "interface without calling a real model [2]. Here is a code block to try the copy button:\n\n" +
     "```js\n" +
     `function mockReply() {\n  return ${n};\n}\n` +
     "```\n\n" +
@@ -311,11 +330,11 @@ async function mockSend(messages, signal, emit) {
     signal?.addEventListener("abort", () => { clearTimeout(t); resolve(); }, { once: true });
   });
 
-  if (CONFIG.MOCK_ERROR) {
-    await delay(CONFIG.MOCK_DELAY_MS * 5);
-    if (signal?.aborted) return { ...result, aborted: true };
-    throw mockError(CONFIG.MOCK_ERROR);
-  }
+  await delay(CONFIG.MOCK_SEND_MS);
+  if (signal?.aborted) return { ...result, aborted: true };
+  if (CONFIG.MOCK_ERROR) throw mockError(CONFIG.MOCK_ERROR);
+  status("thinking");
+  await delay(CONFIG.MOCK_THINK_MS);
 
   for (const token of reply.match(/\S+\s*/g)) {
     if (signal?.aborted) return { ...result, aborted: true };
@@ -326,6 +345,13 @@ async function mockSend(messages, signal, emit) {
   }
   result.finishReason = "stop";
   result.suggestions = ["Tell me more", "Show another example"];
+  // Perplexity-style citations: [1] in the text refers to citations[0].
+  result.sources = {
+    citations: [
+      "https://developer.mozilla.org/en-US/docs/Web/API/Window/localStorage",
+      "https://html.spec.whatwg.org/multipage/server-sent-events.html",
+    ],
+  };
   return result;
 }
 

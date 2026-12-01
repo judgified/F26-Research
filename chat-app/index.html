@@ -37,7 +37,7 @@
       </nav>
 
       <div class="sidebar__footer">
-        <button type="button" class="button button--ghost" id="open-settings">
+        <button type="button" class="button button--ghost" id="open-settings" aria-haspopup="dialog">
           <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>
           Settings
         </button>
@@ -54,6 +54,11 @@
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
         </button>
         <h1 class="topbar__title" id="chat-title">New chat</h1>
+        <p class="model-info" id="model-info">
+          <span class="visually-hidden">Model: </span>
+          <span class="model-info__name" id="model-name"></span>
+          <span class="badge" id="model-mode"></span>
+        </p>
       </header>
 
       <div class="banner banner--warning" id="offline-banner" role="status" hidden>
@@ -67,7 +72,7 @@
         </div>
       </section>
 
-      <!-- Plain-words announcements for screen readers -->
+      <!-- Plain-words status for screen readers (the visible status is decorative) -->
       <div class="visually-hidden" id="sr-status" role="status" aria-live="polite"></div>
 
       <form class="composer" id="composer">
@@ -91,9 +96,36 @@
             <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none"/></svg>
           </button>
         </div>
-        <p class="composer__hint" id="prompt-hint">Enter to send, Shift+Enter for a new line</p>
+        <p class="composer__footer">
+          <span class="composer__hint" id="prompt-hint">Enter to send, Shift+Enter for a new line. </span>
+          AI can make mistakes. Check important information.
+        </p>
       </form>
     </main>
   </div>
+
+  <dialog class="dialog" id="settings-dialog" aria-labelledby="settings-title">
+    <div class="dialog__header">
+      <h2 class="dialog__title" id="settings-title">Settings</h2>
+      <button type="button" class="icon-button" id="settings-close" aria-label="Close settings" title="Close">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+
+    <section class="dialog__section" aria-labelledby="settings-model">
+      <h3 id="settings-model">Model</h3>
+      <dl class="facts">
+        <dt>Model</dt><dd id="settings-model-name"></dd>
+        <dt>Mode</dt><dd id="settings-model-mode"></dd>
+        <dt>Provider</dt><dd id="settings-provider"></dd>
+      </dl>
+    </section>
+
+    <section class="dialog__section" aria-labelledby="settings-data">
+      <h3 id="settings-data">Your data</h3>
+      <p>Your chats are stored only in this browser on this device (in its local storage). They are not uploaded anywhere by this app, and clearing your browser data deletes them.</p>
+      <p>When you send a message, the messages in the current conversation are sent to the AI provider (<strong id="settings-provider-inline"></strong>) so it can write a reply. That provider's own privacy terms apply to what it receives. In mock mode, nothing leaves your browser.</p>
+    </section>
+  </dialog>
 </body>
 </html>

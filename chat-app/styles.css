@@ -329,6 +329,7 @@ svg {
   white-space: nowrap;
 }
 
+.badge--accent { background: var(--color-accent-soft); color: var(--color-accent); }
 .badge--warning { background: var(--color-warning-soft); color: var(--color-warning); }
 .badge--danger { background: var(--color-danger); color: var(--color-bg); }
 
@@ -408,6 +409,8 @@ svg {
 }
 
 .topbar__title {
+  flex: 1;
+  min-width: 0;
   margin: 0;
   font-size: var(--font-size-base);
   font-weight: 600;
@@ -418,6 +421,26 @@ svg {
 
 /* The open-sidebar button is only needed while the sidebar is hidden. */
 .app[data-sidebar="open"] #sidebar-toggle { display: none; }
+
+/* Active model and mode, always visible in the top bar */
+.model-info {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 50%;
+  margin: 0;
+  font-size: var(--font-size-small);
+  color: var(--color-text-muted);
+}
+
+.model-info__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
 
 .messages {
   flex: 1;
@@ -465,16 +488,6 @@ svg {
 
 .message--assistant { align-self: stretch; }
 
-/* Streaming caret */
-.message[data-streaming] .message__body::after {
-  content: "▍";
-  margin-left: 1px;
-  color: var(--color-text-muted);
-  animation: blink 1s steps(1) infinite;
-}
-
-@keyframes blink { 50% { opacity: 0; } }
-
 .message__note {
   margin: 0;
   font-size: var(--font-size-small);
@@ -483,10 +496,13 @@ svg {
 
 .message-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
+  gap: 2px var(--space-1);
   min-height: var(--action-button-size);
 }
+
+.message-actions .badge { margin-inline: var(--space-1); }
 
 /* Version switcher: ‹ 1/2 › */
 .switcher {
@@ -526,6 +542,121 @@ svg {
   justify-content: flex-end;
   gap: var(--space-2);
 }
+
+/* ---- In-progress status: Sending / Thinking / Writing ------------------- */
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 1.5rem;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  white-space: normal;
+}
+
+.status svg { width: 1rem; height: 1rem; }
+.status--stopped { color: var(--color-text-muted); font-weight: 500; }
+.status__phrase { animation: phrase-in 400ms ease both; }
+
+@keyframes phrase-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+.status__anim {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 1.75rem;
+  height: 1rem;
+}
+
+.status__anim i {
+  display: block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-accent);
+}
+
+/* Sending: a dot sets off and fades into the distance, like a message leaving */
+.status--sending .status__anim i { position: absolute; left: 0; animation: send-fly 1.2s ease-in infinite; }
+.status--sending .status__anim i:nth-child(2) { animation-delay: 0.4s; }
+.status--sending .status__anim i:nth-child(3) { animation-delay: 0.8s; }
+
+@keyframes send-fly {
+  0% { transform: translateX(0) scale(1); opacity: 0; }
+  20% { opacity: 1; }
+  100% { transform: translateX(1.4rem) scale(0.4); opacity: 0; }
+}
+
+/* Thinking: three dots in a slow, soft wave */
+.status--thinking .status__anim i { animation: think-wave 1.4s ease-in-out infinite; }
+.status--thinking .status__anim i:nth-child(2) { animation-delay: 0.18s; }
+.status--thinking .status__anim i:nth-child(3) { animation-delay: 0.36s; }
+
+@keyframes think-wave {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.35; }
+  30% { transform: translateY(-5px); opacity: 1; }
+}
+
+/* Writing: a pen-stroke that draws itself, over and over */
+.status--writing .status__anim { justify-content: flex-start; }
+.status--writing .status__anim i {
+  width: 100%;
+  height: 2px;
+  border-radius: 2px;
+  transform-origin: left;
+  animation: write-stroke 1.1s ease-in-out infinite;
+}
+.status--writing .status__anim i:nth-child(n + 2) { display: none; }
+
+@keyframes write-stroke {
+  0% { transform: scaleX(0); opacity: 1; }
+  70% { transform: scaleX(1); opacity: 1; }
+  100% { transform: scaleX(1); opacity: 0; }
+}
+
+/* ---- Citations and sources ------------------------------------------------- */
+.cite {
+  font-size: 0.75rem;
+  line-height: 0;
+  vertical-align: super;
+}
+
+.cite a {
+  display: inline-block;
+  min-width: 1.3em;
+  padding: 0.15em 0.35em;
+  border-radius: var(--radius-sm);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  text-align: center;
+  text-decoration: none;
+  line-height: 1.2;
+}
+
+.sources {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-small);
+}
+
+.sources__title {
+  margin: 0 0 var(--space-2);
+  font-size: var(--font-size-small);
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
+.sources ol { margin: 0; padding-left: var(--space-6); }
+.sources li + li { margin-top: var(--space-1); }
+.sources li:target { background: var(--color-accent-soft); border-radius: var(--radius-sm); }
+.sources a { color: var(--color-accent); overflow-wrap: anywhere; }
+.sources__host { color: var(--color-text-muted); margin-left: var(--space-1); }
 
 /* Fenced code blocks (copy button only; highlighting is a later section) */
 .code-block {
@@ -632,11 +763,11 @@ svg {
 .icon-button--send:disabled { opacity: 0.4; cursor: default; filter: none; }
 .icon-button--send[hidden] { display: none; }
 
-.composer__hint {
+.composer__footer {
   max-width: var(--content-max-width);
   margin: var(--space-1) auto 0;
   text-align: center;
-  font-size: var(--font-size-small);
+  font-size: 0.75rem;
   color: var(--color-text-muted);
 }
 
@@ -664,6 +795,49 @@ svg {
 .jump-latest[hidden] { display: none; }
 
 .scrim { display: none; }
+
+/* ==========================================================================
+   Settings dialog
+   ========================================================================== */
+.dialog {
+  width: min(32rem, calc(100vw - 2 * var(--space-4)));
+  max-height: calc(100dvh - 2 * var(--space-4));
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg);
+  color: var(--color-text);
+  box-shadow: 0 16px 40px rgb(0 0 0 / 0.18);
+}
+
+.dialog::backdrop { background: var(--color-scrim); }
+
+.dialog__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-6);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.dialog__title { margin: 0; font-size: 1.125rem; }
+
+.dialog__section { padding: var(--space-4) var(--space-6); }
+.dialog__section + .dialog__section { border-top: 1px solid var(--color-border); }
+.dialog__section h3 { margin: 0 0 var(--space-3); font-size: var(--font-size-small); color: var(--color-text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.dialog__section p { margin: 0 0 var(--space-2); font-size: var(--font-size-small); }
+.dialog__section p:last-child { margin-bottom: 0; }
+
+.facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  font-size: var(--font-size-small);
+}
+
+.facts dt { color: var(--color-text-muted); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
 
 /* ==========================================================================
    Narrow screens: sidebar becomes an off-canvas drawer over the content
@@ -702,12 +876,20 @@ svg {
 
   .app[data-sidebar="open"] #sidebar-toggle { display: inline-grid; }
 
+  .model-info { max-width: 45%; }
   .messages__inner { padding-inline: var(--space-3); }
   .composer { padding-inline: var(--space-2); }
   .composer__hint { display: none; } /* touch keyboards have no Shift+Enter */
 }
 
+/* Reduced motion: no animation anywhere; status indicators become static. */
 @media (prefers-reduced-motion: reduce) {
-  .app, .sidebar { transition: none; }
-  .message[data-streaming] .message__body::after { animation: none; }
+  *, *::before, *::after {
+    animation-duration: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0s !important;
+  }
+  .status__anim i { opacity: 0.8 !important; transform: none !important; }
+  .status--sending .status__anim i { position: static; }
+  .status--writing .status__anim i { transform: scaleX(0.7) !important; }
 }

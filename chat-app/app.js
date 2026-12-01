@@ -15,12 +15,17 @@
  * replies cut off by a page refresh are marked and can be retried; oversized
  * input and unsupported files get their own notices.
  *
- * Response transparency, markdown and theming belong to later sections.
+ * Transparency: animated Sending / Thinking / Writing states (announced to
+ * screen readers in plain words), Stopped and Error states, model name and
+ * mode in the header, badges on edited/regenerated replies, and sources.
+ *
+ * Markdown and theming belong to a later section.
  */
 import { sendToModel, CONFIG } from "./api.js";
 
 // Must match the max-width in the @media rule in styles.css.
 const NARROW_QUERY = window.matchMedia("(max-width: 768px)");
+const REDUCED_MOTION = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 const NEW_CHAT_TITLE = "New chat";
 const STORAGE_KEY = "chat-app:v1";
@@ -33,6 +38,15 @@ const TEXT_FILE_EXTENSIONS = new Set([
   "html", "css", "js", "mjs", "cjs", "ts", "tsx", "jsx", "py", "rb", "go", "rs", "java", "kt",
   "c", "h", "cpp", "hpp", "cs", "php", "swift", "sh", "sql",
 ]);
+
+/* In-progress states. `label` is what screen readers hear; `phrases` rotate
+   on screen (the first one is used when reduced motion is on). */
+const STATUS = {
+  sending: { label: "Sending", phrases: ["Sending your message", "Off it goes", "Packing up your words"] },
+  thinking: { label: "Thinking", phrases: ["Thinking it over", "Mulling it over", "Gathering thoughts", "Turning it over"] },
+  writing: { label: "Writing", phrases: ["Writing", "Putting it into words", "Drafting a reply", "Finding the right words"] },
+};
+const PHRASE_INTERVAL_MS = 2400;
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -47,6 +61,8 @@ const els = {
   list: $("chat-list"),
   listEmpty: $("chat-list-empty"),
   title: $("chat-title"),
+  modelName: $("model-name"),
+  modelMode: $("model-mode"),
   offline: $("offline-banner"),
   messages: $("messages"),
   messagesInner: $("messages-inner"),
@@ -61,6 +77,9 @@ const els = {
   attach: $("attach"),
   fileInput: $("file-input"),
   jump: $("jump-latest"),
+  openSettings: $("open-settings"),
+  settings: $("settings-dialog"),
+  settingsClose: $("settings-close"),
 };
 
 /* --------------------------------------------------------------------------
@@ -69,12 +88,13 @@ const els = {
  * chat = { id, title, renamed, createdAt, updatedAt, nodes }
  * nodes is a map of id -> node, always containing a "root" node:
  * node = { id, parentId, role, content, children: [ids], active: index,
- *          pending?, stopped?, interrupted?, error?, sources?, suggestions? }
+ *          edited?, origin?, model?, pending?, stopped?, interrupted?,
+ *          error?, sources?, suggestions? }
  * ------------------------------------------------------------------------ */
 const state = {
   chats: [],
   currentId: null,        // null = an unsaved new chat (created on first send)
-  stream: null,           // { chatId, nodeId, controller } while generating
+  stream: null,           // { chatId, nodeId, controller, status, phrase } while generating
   editingId: null,        // user message being edited inline
   renamingId: null,       // chat being renamed in the sidebar
   renameDraft: null,      // its unsaved name
@@ -83,6 +103,7 @@ const state = {
 
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const currentChat = () => state.chats.find((c) => c.id === state.currentId);
+const modelName = () => (CONFIG.MOCK ? "mock-model" : CONFIG.MODEL);
 
 /* --------------------------------------------------------------------------
  * Persistence (localStorage)
@@ -203,13 +224,18 @@ function send(text) {
 }
 
 /** Stream a new assistant reply under userNode (a new sibling if one exists). */
-async function generate(chat, userNode) {
+async function generate(chat, userNode, { origin = null } = {}) {
   const history = toMessages(pathTo(chat, userNode));
   const reply = addNode(chat, userNode.id, "assistant", "");
   reply.pending = true;
+  reply.model = modelName();
+  if (origin) reply.origin = origin;
   const controller = new AbortController();
-  state.stream = { chatId: chat.id, nodeId: reply.id, controller };
+  state.stream = { chatId: chat.id, nodeId: reply.id, controller, status: "sending", phrase: 0 };
   state.editingId = null;
+  els.messages.setAttribute("aria-busy", "true");
+  announce(STATUS.sending.label);
+  startPhraseTimer();
 
   save();
   renderChatList();
@@ -223,6 +249,7 @@ async function generate(chat, userNode) {
     }
     const result = await sendToModel(history, {
       signal: controller.signal,
+      onStatus: (status) => setStreamStatus(status),
       onToken: (_token, full) => {
         reply.content = full;
         paintStreaming(reply);
@@ -233,6 +260,7 @@ async function generate(chat, userNode) {
     if (result.aborted) reply.stopped = true;
     if (result.sources) reply.sources = result.sources;
     if (result.suggestions) reply.suggestions = result.suggestions;
+    announce(result.aborted ? "Stopped" : "Reply finished");
   } catch (err) {
     console.error(err);
     reply.content = err.partialText || "";
@@ -253,6 +281,8 @@ async function generate(chat, userNode) {
   } finally {
     delete reply.pending;
     state.stream = null;
+    stopPhraseTimer();
+    els.messages.removeAttribute("aria-busy");
     chat.updatedAt = Date.now();
     save();
     renderChatList();
@@ -267,7 +297,7 @@ function stop() {
 
 function regenerate(chat, assistantNode) {
   if (state.stream) return;
-  generate(chat, chat.nodes[assistantNode.parentId]);
+  generate(chat, chat.nodes[assistantNode.parentId], { origin: "regenerated" });
 }
 
 /** Retry after an error or interruption. A failed reply with no text is replaced. */
@@ -275,8 +305,9 @@ function retry(chat, node) {
   if (state.stream) return;
   const user = chat.nodes[node.parentId];
   clearRestoredDraft(user.content);
-  if (!node.content) removeNode(chat, node.id);
-  generate(chat, user);
+  const keepAsVersion = Boolean(node.content);
+  if (!keepAsVersion) removeNode(chat, node.id);
+  generate(chat, user, { origin: keepAsVersion ? "regenerated" : node.origin ?? null });
 }
 
 /** Dismiss a failed turn: drop it and leave the message in the input box. */
@@ -326,7 +357,8 @@ function submitEdit(chat, node, text) {
   state.editingId = null;
   if (text === node.content) return renderMessages({ scroll: "keep" });
   const edited = addNode(chat, node.parentId, "user", text);
-  generate(chat, edited);
+  edited.edited = true;
+  generate(chat, edited, { origin: "edited" });
 }
 
 /** Move to the previous (-1) or next (+1) sibling version of a node. */
@@ -417,9 +449,9 @@ function describeError(error) {
 }
 
 /* --------------------------------------------------------------------------
- * Shared controls. Edit, regenerate, copy, the version switcher and notices
- * are each built in one place, so they look and behave the same wherever
- * they appear.
+ * Shared controls. Edit, regenerate, copy, the version switcher, notices
+ * and status indicators are each built in one place, so they look and
+ * behave the same wherever they appear.
  * ------------------------------------------------------------------------ */
 const ICONS = {
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>',
@@ -430,6 +462,7 @@ const ICONS = {
   next: '<path d="M9 6l6 6-6 6"/>',
   delete: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
   alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5h.01"/>',
+  stop: '<rect x="7" y="7" width="10" height="10" rx="1.5"/>',
 };
 
 const svg = (name) => `<svg aria-hidden="true" viewBox="0 0 24 24">${ICONS[name]}</svg>`;
@@ -542,8 +575,55 @@ function noticeView({ kind = "error", tag, title, text, details, actions = [] })
 }
 
 /* --------------------------------------------------------------------------
- * Screen-reader announcements (#sr-status live region)
+ * Status indicator: Sending / Thinking / Writing (animated, rotating
+ * phrases) and Stopped (static). Screen readers get the plain label via
+ * the #sr-status live region instead.
  * ------------------------------------------------------------------------ */
+function statusView(status, phraseIndex = 0) {
+  const view = el("div", `status status--${status}`);
+  view.setAttribute("aria-hidden", "true");
+  if (status === "stopped") {
+    view.innerHTML = svg("stop");
+    view.append(el("span", "", "Stopped"));
+    return view;
+  }
+  const anim = el("span", "status__anim");
+  anim.append(el("i"), el("i"), el("i"));
+  view.append(anim, phraseElement(status, phraseIndex));
+  return view;
+}
+
+function phraseElement(status, index) {
+  const phrases = STATUS[status].phrases;
+  const text = REDUCED_MOTION.matches ? phrases[0] : phrases[index % phrases.length];
+  return el("span", "status__phrase", `${text}…`);
+}
+
+function setStreamStatus(status) {
+  if (!state.stream || state.stream.status === status) return;
+  state.stream.status = status;
+  state.stream.phrase = 0;
+  announce(STATUS[status].label);
+  const view = els.messagesInner.querySelector(`[data-node-id="${state.stream.nodeId}"] .status`);
+  view?.replaceWith(statusView(status));
+}
+
+let phraseTimer = null;
+function startPhraseTimer() {
+  stopPhraseTimer();
+  phraseTimer = setInterval(() => {
+    if (!state.stream || REDUCED_MOTION.matches) return;
+    state.stream.phrase++;
+    const phrase = els.messagesInner.querySelector(`[data-node-id="${state.stream.nodeId}"] .status__phrase`);
+    phrase?.replaceWith(phraseElement(state.stream.status, state.stream.phrase));
+  }, PHRASE_INTERVAL_MS);
+}
+
+function stopPhraseTimer() {
+  clearInterval(phraseTimer);
+  phraseTimer = null;
+}
+
 /** Say something to screen readers once, in plain words. */
 function announce(text) {
   els.srStatus.textContent = "";
@@ -553,6 +633,11 @@ function announce(text) {
 /* --------------------------------------------------------------------------
  * Content rendering
  * ------------------------------------------------------------------------ */
+function renderReply(container, text, sources, nodeId) {
+  renderBody(container, text);
+  if (sources.length) linkCitations(container, sources.length, nodeId);
+}
+
 // Minimal fenced-code detection (```lang ... ```), only so code blocks get a
 // copy button. An unclosed fence (mid-stream) runs to the end of the text.
 const FENCE = /```([^\n`]*)\n([\s\S]*?)(?:```|$)/g;
@@ -581,6 +666,73 @@ function codeBlock(lang, code) {
   return block;
 }
 
+/* Sources: the API's citation fields are kept untouched on the node; this
+   only reads URLs/titles out of them for display. */
+function sourceList(sources) {
+  if (!sources) return [];
+  const list = [];
+  const add = (url, title) => {
+    if (typeof url === "string" && /^https?:\/\//i.test(url)) {
+      list.push({ url, title: typeof title === "string" && title.trim() ? title.trim() : null });
+    }
+  };
+  const arr = (value) => (Array.isArray(value) ? value : []);
+  for (const c of arr(sources.citations)) typeof c === "string" ? add(c) : add(c?.url, c?.title);
+  for (const r of arr(sources.search_results)) add(r?.url, r?.title);
+  for (const s of arr(sources.sources)) typeof s === "string" ? add(s) : add(s?.url ?? s?.link, s?.title ?? s?.name);
+  for (const a of arr(sources.annotations)) add(a?.url_citation?.url ?? a?.url, a?.url_citation?.title ?? a?.title);
+  return list;
+}
+
+/** Turn [n] markers in the text (outside code and links) into links to source n. */
+function linkCitations(container, count, nodeId) {
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
+    acceptNode: (node) => (node.parentElement.closest("pre, code, a") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+  });
+  const textNodes = [];
+  while (walker.nextNode()) textNodes.push(walker.currentNode);
+  for (const node of textNodes) {
+    const parts = node.textContent.split(/(\[\d{1,3}\])/);
+    if (parts.length === 1) continue;
+    const frag = document.createDocumentFragment();
+    for (const part of parts) {
+      const n = Number(part.match(/^\[(\d{1,3})\]$/)?.[1]);
+      if (n >= 1 && n <= count) {
+        const sup = el("sup", "cite");
+        const link = el("a", "", String(n));
+        link.href = `#src-${nodeId}-${n}`;
+        link.setAttribute("aria-label", `Source ${n}`);
+        sup.append(link);
+        frag.append(sup);
+      } else if (part) {
+        frag.append(document.createTextNode(part));
+      }
+    }
+    node.replaceWith(frag);
+  }
+}
+
+function sourcesView(list, nodeId) {
+  const box = el("section", "sources");
+  box.setAttribute("aria-label", "Sources");
+  box.append(el("p", "sources__title", "Sources"));
+  const ol = el("ol");
+  list.forEach((source, i) => {
+    const li = el("li");
+    li.id = `src-${nodeId}-${i + 1}`;
+    const url = new URL(source.url);
+    const link = el("a", "", source.title || `${url.hostname}${url.pathname === "/" ? "" : url.pathname}`);
+    link.href = source.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    li.append(link);
+    if (source.title) li.append(el("span", "sources__host", url.hostname));
+    ol.append(li);
+  });
+  box.append(ol);
+  return box;
+}
+
 /* --------------------------------------------------------------------------
  * Message rendering
  * ------------------------------------------------------------------------ */
@@ -594,27 +746,36 @@ function messageView(chat, node, isLast) {
     return article;
   }
 
-  const body = el("div", "message__body");
-  renderBody(body, node.content);
-  article.append(body);
+  const sources = sourceList(node.sources);
+  if (node.content || node.role === "user") {
+    const body = el("div", "message__body");
+    if (node.role === "user") renderBody(body, node.content);
+    else renderReply(body, node.content, sources, node.id);
+    article.append(body);
+  }
 
   if (node.pending) {
-    article.dataset.streaming = "";
+    const stream = state.stream?.nodeId === node.id ? state.stream : { status: "sending", phrase: 0 };
+    article.append(statusView(stream.status, stream.phrase));
     return article;
   }
 
+  if (sources.length) article.append(sourcesView(sources, node.id));
   if (node.error) article.append(errorCard(chat, node));
   if (node.interrupted) article.append(interruptedCard(chat, node));
-  else if (node.stopped) article.append(el("p", "message__note", "Stopped"));
+  else if (node.stopped) article.append(statusView("stopped"));
 
   const busy = Boolean(state.stream);
   const actions = el("div", "message-actions");
   if (chat.nodes[node.parentId].children.length > 1) actions.append(switcher(chat, node, busy));
   if (node.role === "user") {
     actions.append(actionButton("edit", "Edit message", () => startEdit(node.id), { disabled: busy }));
+    if (node.edited) actions.append(badge("Edited"));
   } else {
     if (node.content) actions.append(copyButton(() => node.content, "Copy response"));
     if (isLast && !node.error) actions.append(actionButton("regenerate", "Regenerate response", () => regenerate(chat, node), { disabled: busy }));
+    if (node.origin === "regenerated") actions.append(badge("Regenerated", "accent"));
+    if (node.origin === "edited") actions.append(badge("Reply to edited message", "accent"));
   }
   if (actions.childElementCount) article.append(actions);
 
@@ -735,13 +896,25 @@ function renderMessages({ scroll = "bottom" } = {}) {
   updateJump();
 }
 
-/** Update only the streaming message's text, not the whole list. */
+/** Update only the streaming message, at most once per frame. */
+let paintQueued = false;
 function paintStreaming(node) {
-  const body = els.messagesInner.querySelector(`[data-node-id="${node.id}"] .message__body`);
-  if (!body) return; // that chat isn't on screen
-  renderBody(body, node.content);
-  if (follow) scrollToBottom(true);
-  else updateJump();
+  if (paintQueued) return;
+  paintQueued = true;
+  requestAnimationFrame(() => {
+    paintQueued = false;
+    if (!node.pending) return; // finished meanwhile; the final render has sources
+    const article = els.messagesInner.querySelector(`[data-node-id="${node.id}"]`);
+    if (!article) return; // that chat isn't on screen
+    let body = article.querySelector(".message__body");
+    if (!body) {
+      body = el("div", "message__body");
+      article.prepend(body);
+    }
+    renderReply(body, node.content, [], node.id);
+    if (follow) scrollToBottom(true);
+    else updateJump();
+  });
 }
 
 /* --------------------------------------------------------------------------
@@ -887,7 +1060,7 @@ els.close.addEventListener("click", () => setSidebar(false, { focus: true }));
 els.scrim.addEventListener("click", () => setSidebar(false, { focus: true }));
 
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && NARROW_QUERY.matches && els.app.dataset.sidebar === "open") {
+  if (e.key === "Escape" && NARROW_QUERY.matches && els.app.dataset.sidebar === "open" && !els.settings.open) {
     setSidebar(false, { focus: true });
   }
 });
@@ -1062,9 +1235,40 @@ window.addEventListener("online", () => { updateOnline(); announce("Back online"
 window.addEventListener("offline", () => { updateOnline(); announce("You're offline"); });
 
 /* --------------------------------------------------------------------------
+ * Model info and settings
+ * ------------------------------------------------------------------------ */
+function providerName() {
+  if (CONFIG.MOCK) return "none (mock mode runs entirely in your browser)";
+  try { return new URL(CONFIG.ENDPOINT).host; } catch { return CONFIG.ENDPOINT; }
+}
+
+function renderModelInfo() {
+  const mode = CONFIG.MOCK ? "Mock mode" : CONFIG.STREAM ? "Live · streaming" : "Live";
+  els.modelName.textContent = modelName();
+  els.modelName.title = `Model: ${modelName()}`;
+  els.modelMode.textContent = mode;
+  els.modelMode.className = `badge ${CONFIG.MOCK ? "badge--warning" : "badge--accent"}`;
+  $("settings-model-name").textContent = modelName();
+  $("settings-model-mode").textContent = mode;
+  $("settings-provider").textContent = providerName();
+  $("settings-provider-inline").textContent = providerName();
+}
+
+els.openSettings.addEventListener("click", () => {
+  renderModelInfo();
+  if (NARROW_QUERY.matches) setSidebar(false);
+  els.settings.showModal();
+});
+els.settingsClose.addEventListener("click", () => els.settings.close());
+// Clicking the backdrop (the dialog element itself, outside its content) closes it.
+els.settings.addEventListener("click", (e) => { if (e.target === els.settings) els.settings.close(); });
+els.settings.addEventListener("close", () => els.openSettings.focus());
+
+/* --------------------------------------------------------------------------
  * Startup
  * ------------------------------------------------------------------------ */
 load();
+renderModelInfo();
 updateOnline();
 setSidebar(!NARROW_QUERY.matches);
 try { setDraft(localStorage.getItem(DRAFT_KEY) || ""); } catch { /* no saved draft */ }
