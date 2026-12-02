@@ -5,11 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Chat</title>
   <link rel="icon" href="data:,">
-  <!-- Apply the saved theme before first paint so there's no light/dark flash. -->
+  <!-- Apply the saved theme before first paint so there's no light/dark flash.
+       Reads the settings document, then the legacy theme key. Keep the accepted
+       values in sync with THEMES in settings.js. -->
   <script>
     (function () {
       var pref = "system";
-      try { pref = localStorage.getItem("chat-app:theme") || "system"; } catch (e) {}
+      try {
+        var raw = localStorage.getItem("chat-app:settings");
+        var saved = raw ? JSON.parse(raw) : null;
+        var fromSettings = saved && saved.appearance && saved.appearance.theme;
+        pref = fromSettings || localStorage.getItem("chat-app:theme") || "system";
+      } catch (e) {}
+      if (pref !== "light" && pref !== "dark" && pref !== "system") pref = "system";
       var dark = pref === "dark" || (pref === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
       document.documentElement.dataset.theme = dark ? "dark" : "light";
     })();

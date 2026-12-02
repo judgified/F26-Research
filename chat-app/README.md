@@ -28,6 +28,7 @@ Single-page AI chat app (HTML, CSS, vanilla JS, no build step). It is built sect
   - One design system of CSS variables (colors, spacing scale, type scale, radii, shadows) at the top of `styles.css`.
   - Light and dark themes follow the system setting by default and can be changed in Settings.
   - Replies render as markdown with syntax-highlighted code blocks. The libraries are markdown-it and highlight.js, loaded from jsDelivr with SRI hashes. If they fail to load, replies fall back to plain text.
+- **Settings:** `settings.js`. One document (`chat-app:settings`, version 1) with defaults and validation. See below.
 - **Model integration:** `api.js`.
 
 ## Running it
@@ -39,6 +40,30 @@ cd chat-app && python3 -m http.server 8000   # then open http://localhost:8000
 ```
 
 `api.js` is an ES module with no dependencies. Load it with `<script type="module">` and `import { sendToModel } from "./api.js"`.
+
+## Settings
+
+`settings.js` is the only place settings are defined, checked and stored. It is plain JS with JSDoc types, and it has no dependencies. The page reads it through `app.js`. The theme radios and the model endpoint, model name and streaming flag all go through it.
+
+The document is stored under `chat-app:settings`:
+
+```js
+{
+  version: 1,
+  appearance: { theme: "system" },   // "system", "light" or "dark"
+  model: { endpoint: null, name: null, stream: null }
+}
+```
+
+A `null` model field means "use the constant in `api.js`". A string or boolean replaces that constant at startup through `configure()`. The API key is not a setting. If a saved document contains one, it is dropped and never written back.
+
+People who already chose a theme under `chat-app:theme` keep it: the first load copies that value into the new document. The old key is still written too, so the script in `index.html` can apply the theme before the page paints. Chats stay under `chat-app:v1`. A document that is already version 1 is not rewritten. A document with no version is saved as version 1 with the same chats. A newer version is read and written back with its extra fields, not downgraded.
+
+Run the settings tests from the repo root (Node's built-in test runner, no packages to install):
+
+```sh
+node --experimental-detect-module --test chat-app/settings.test.mjs
+```
 
 ## Setting the endpoint and key
 

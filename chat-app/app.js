@@ -21,7 +21,10 @@
  *
  * The model is a black box: replies are shown as received, never altered.
  */
-import { sendToModel, CONFIG } from "./api.js";
+import { sendToModel, CONFIG, configure } from "./api.js";
+import {
+  CHATS_KEY, loadSettings, saveSettings, withTheme, modelOverrides, migrateChats, chatsPayload,
+} from "./settings.js";
 
 // Must match the max-width in the @media rule in styles.css.
 const NARROW_QUERY = window.matchMedia("(max-width: 768px)");
@@ -29,9 +32,7 @@ const REDUCED_MOTION = window.matchMedia("(prefers-reduced-motion: reduce)");
 const DARK_QUERY = window.matchMedia("(prefers-color-scheme: dark)");
 
 const NEW_CHAT_TITLE = "New chat";
-const STORAGE_KEY = "chat-app:v1";
 const DRAFT_KEY = "chat-app:draft";
-const THEME_KEY = "chat-app:theme"; // also read by the inline script in index.html
 
 const MAX_INPUT_CHARS = 20000;      // longest message the composer will send
 const MAX_FILE_BYTES = 200 * 1024;  // largest text file that can be added
@@ -101,6 +102,10 @@ const state = {
   renamingId: null,       // chat being renamed in the sidebar
   renameDraft: null,      // its unsaved name
   sidebarOpenDesktop: true,
+  settings: null,         // validated settings document (see settings.js)
+  settingsExtra: null,    // unknown fields from a newer settings document, kept on save
+  chatRecordVersion: 1,   // version of the chat-app:v1 document last read
+  chatRecordExtra: null,  // unknown fields from a newer chat document, kept on save
 };
 
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -111,22 +116,33 @@ const modelName = () => (CONFIG.MOCK ? "mock-model" : CONFIG.MODEL);
  * Persistence (localStorage)
  * ------------------------------------------------------------------------ */
 function load() {
+  let raw = null;
   try {
-    const data = JSON.parse(localStorage.getItem(STORAGE_KEY));
-    if (!data || !Array.isArray(data.chats)) return;
-    state.chats = data.chats;
-    state.currentId = state.chats.some((c) => c.id === data.currentId) ? data.currentId : null;
-    for (const chat of state.chats) {
-      for (const node of Object.values(chat.nodes)) {
-        // Still streaming when the page closed: keep the partial text and
-        // offer to retry.
-        if (node.pending) { delete node.pending; node.interrupted = true; }
-        if (typeof node.error === "string") node.error = { code: "unknown", message: node.error };
-      }
-    }
+    const text = localStorage.getItem(CHATS_KEY);
+    raw = text ? JSON.parse(text) : null;
   } catch (err) {
     console.warn("Could not read saved chats; starting fresh.", err);
+    return;
   }
+  if (raw == null) return;
+  const migrated = migrateChats(raw);
+  if (!migrated.value) return;
+  state.chatRecordVersion = migrated.value.version;
+  state.chatRecordExtra = migrated.extra;
+  const data = migrated.value;
+  state.chats = data.chats;
+  state.currentId = state.chats.some((c) => c.id === data.currentId) ? data.currentId : null;
+  // A newer store is left for a future version of the app to interpret.
+  if (migrated.newer) return;
+  for (const chat of state.chats) {
+    for (const node of Object.values(chat.nodes || {})) {
+      // Still streaming when the page closed: keep the partial text and
+      // offer to retry.
+      if (node.pending) { delete node.pending; node.interrupted = true; }
+      if (typeof node.error === "string") node.error = { code: "unknown", message: node.error };
+    }
+  }
+  if (migrated.rewritten) save();
 }
 
 let saveTimer = null;
@@ -134,7 +150,13 @@ function save() {
   clearTimeout(saveTimer);
   saveTimer = null;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, chats: state.chats, currentId: state.currentId }));
+    const payload = chatsPayload({
+      version: state.chatRecordVersion,
+      chats: state.chats,
+      currentId: state.currentId,
+      extra: state.chatRecordExtra,
+    });
+    localStorage.setItem(CHATS_KEY, JSON.stringify(payload));
   } catch (err) {
     console.warn("Could not save chats (storage full or unavailable).", err);
   }
@@ -1324,7 +1346,7 @@ function renderModelInfo() {
 }
 
 function themePreference() {
-  try { return localStorage.getItem(THEME_KEY) || "system"; } catch { return "system"; }
+  return state.settings?.appearance.theme || "system";
 }
 
 function applyTheme() {
@@ -1338,7 +1360,10 @@ DARK_QUERY.addEventListener("change", applyTheme);
 
 for (const radio of document.querySelectorAll('input[name="theme"]')) {
   radio.addEventListener("change", () => {
-    try { localStorage.setItem(THEME_KEY, radio.value); } catch { /* still applies for this visit */ }
+    const next = withTheme(state.settings, radio.value);
+    if (next.issues.length) return;
+    state.settings = next.value;
+    saveSettings(localStorage, state.settings, { extra: state.settingsExtra });
     applyTheme();
   });
 }
@@ -1357,6 +1382,18 @@ els.settings.addEventListener("close", () => els.openSettings.focus());
 /* --------------------------------------------------------------------------
  * Startup
  * ------------------------------------------------------------------------ */
+function bootSettings() {
+  const loaded = loadSettings(localStorage);
+  state.settings = loaded.value;
+  state.settingsExtra = loaded.extra;
+  const overrides = modelOverrides(loaded.value);
+  if (Object.keys(overrides).length) configure(overrides);
+  // Persist a migration (legacy theme key -> settings document). Never
+  // overwrite a document that could not be parsed.
+  if (loaded.rewritten && !loaded.unreadable) saveSettings(localStorage, loaded.value, { extra: loaded.extra });
+}
+
+bootSettings();
 applyTheme();
 load();
 renderModelInfo();

@@ -1,0 +1,179 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  CHATS_KEY, CHATS_VERSION, LEGACY_THEME_KEY, SETTINGS_KEY,
+  chatsPayload, defaultSettings, loadSettings, migrateChats, migrateSettings,
+  modelOverrides, saveSettings, validateSettings, withTheme,
+} from "./settings.js";
+
+function memoryStorage(initial = {}) {
+  const map = new Map(Object.entries(initial));
+  return {
+    getItem: (key) => (map.has(key) ? map.get(key) : null),
+    setItem: (key, value) => map.set(key, String(value)),
+    dump: () => Object.fromEntries(map),
+  };
+}
+
+const sampleChat = {
+  version: 1,
+  currentId: "c1",
+  chats: [{
+    id: "c1",
+    title: "Hello",
+    nodes: {
+      root: { id: "root", children: ["u1"], active: 0 },
+      u1: { id: "u1", role: "user", content: "Hi", children: ["a1"], active: 0 },
+      a1: { id: "a1", role: "assistant", content: "Yes", children: [], pending: true, error: "old" },
+    },
+  }],
+};
+
+test("defaults are system theme and no model override", () => {
+  const settings = defaultSettings();
+  assert.equal(settings.version, 1);
+  assert.equal(settings.appearance.theme, "system");
+  assert.deepEqual(settings.model, { endpoint: null, name: null, stream: null });
+  assert.deepEqual(modelOverrides(settings), {});
+});
+
+test("validation repairs bad fields and drops unknown ones", () => {
+  const { value, issues } = validateSettings({
+    appearance: { theme: "blue", font: "comic" },
+    model: { endpoint: "javascript:alert(1)", name: "ok\nmodel", stream: "yes" },
+    apiKey: "should-not-stick",
+    extra: true,
+  });
+  assert.equal(value.appearance.theme, "system");
+  assert.equal(value.model.endpoint, null);
+  assert.equal(value.model.name, null);
+  assert.equal(value.model.stream, null);
+  assert.equal("apiKey" in value, false);
+  assert.equal("extra" in value, false);
+  assert.ok(issues.some((issue) => issue.path === "appearance.theme"));
+  assert.ok(issues.some((issue) => issue.path === "model.endpoint"));
+  assert.ok(issues.some((issue) => issue.path === "apiKey"));
+});
+
+test("validation accepts an http endpoint, a model name and streaming", () => {
+  const { value, issues } = validateSettings({
+    appearance: { theme: "dark" },
+    model: {
+      endpoint: "http://127.0.0.1:11434/v1/chat/completions",
+      name: "  gpt-oss:20b  ",
+      stream: false,
+    },
+  });
+  assert.equal(issues.length, 0);
+  assert.equal(value.appearance.theme, "dark");
+  assert.equal(value.model.endpoint, "http://127.0.0.1:11434/v1/chat/completions");
+  assert.equal(value.model.name, "gpt-oss:20b");
+  assert.equal(value.model.stream, false);
+  assert.deepEqual(modelOverrides(value), {
+    ENDPOINT: "http://127.0.0.1:11434/v1/chat/completions",
+    MODEL: "gpt-oss:20b",
+    STREAM: false,
+  });
+});
+
+test("migration keeps a legacy theme and does not invent a model override", () => {
+  const migrated = migrateSettings(null, { legacyTheme: "dark" });
+  assert.equal(migrated.value.appearance.theme, "dark");
+  assert.equal(migrated.rewritten, true);
+  assert.deepEqual(migrated.value.model, defaultSettings().model);
+});
+
+test("an existing settings document wins over the legacy theme key", () => {
+  const migrated = migrateSettings(
+    { version: 1, appearance: { theme: "light" }, model: { endpoint: null, name: null, stream: null } },
+    { legacyTheme: "dark" },
+  );
+  assert.equal(migrated.value.appearance.theme, "light");
+  assert.equal(migrated.rewritten, false);
+});
+
+test("a newer settings document is not downgraded", () => {
+  const stored = { version: 4, appearance: { theme: "dark" }, model: { endpoint: null, name: null, stream: null }, future: { a: 1 } };
+  const migrated = migrateSettings(stored, {});
+  assert.equal(migrated.newer, true);
+  assert.equal(migrated.rewritten, false);
+  assert.equal(migrated.value.version, 4);
+  assert.deepEqual(migrated.extra, { future: { a: 1 } });
+  const storage = memoryStorage();
+  assert.equal(saveSettings(storage, withTheme(migrated.value, "light").value, { extra: migrated.extra }), true);
+  const saved = JSON.parse(storage.dump()[SETTINGS_KEY]);
+  assert.equal(saved.version, 4);
+  assert.equal(saved.appearance.theme, "light");
+  assert.deepEqual(saved.future, { a: 1 });
+});
+
+test("settings survive a reload", () => {
+  const storage = memoryStorage({ [LEGACY_THEME_KEY]: "light" });
+  const first = loadSettings(storage);
+  assert.equal(first.value.appearance.theme, "light");
+  assert.equal(saveSettings(storage, first.value), true);
+  const reloaded = loadSettings(storage);
+  assert.deepEqual(reloaded.value, first.value);
+  assert.equal(reloaded.rewritten, false);
+  assert.equal(storage.dump()[LEGACY_THEME_KEY], "light");
+  assert.equal(JSON.parse(storage.dump()[SETTINGS_KEY]).appearance.theme, "light");
+});
+
+test("unreadable settings JSON is not overwritten on load", () => {
+  const storage = memoryStorage({ [SETTINGS_KEY]: "{", [LEGACY_THEME_KEY]: "dark" });
+  const loaded = loadSettings(storage);
+  assert.equal(loaded.unreadable, true);
+  assert.equal(loaded.rewritten, false);
+  assert.equal(loaded.value.appearance.theme, "dark");
+  assert.equal(storage.dump()[SETTINGS_KEY], "{");
+});
+
+test("saved settings never contain an API key", () => {
+  const storage = memoryStorage();
+  const { value } = validateSettings({ API_KEY: "secret-value", model: { apiKey: "secret-value", name: "m" } });
+  saveSettings(storage, value);
+  const raw = storage.dump()[SETTINGS_KEY];
+  assert.equal(raw.includes("secret-value"), false);
+  assert.equal(raw.includes("apiKey"), false);
+  assert.equal(raw.includes("API_KEY"), false);
+});
+
+test("version 1 chats pass through with their nodes untouched", () => {
+  const migrated = migrateChats(sampleChat);
+  assert.equal(migrated.rewritten, false);
+  assert.equal(migrated.newer, false);
+  assert.deepEqual(migrated.value, sampleChat);
+  assert.equal(migrated.value.chats[0].nodes.a1.pending, true);
+  assert.equal(migrated.value.chats[0].nodes.a1.error, "old");
+  assert.deepEqual(chatsPayload(migrated.value), sampleChat);
+});
+
+test("chats without a version become version 1 without dropping nodes", () => {
+  const legacy = { currentId: "c1", chats: sampleChat.chats, note: "keep-me-out-of-v1" };
+  const migrated = migrateChats(legacy);
+  assert.equal(migrated.rewritten, true);
+  assert.equal(migrated.value.version, CHATS_VERSION);
+  assert.equal(migrated.value.chats, sampleChat.chats);
+  assert.equal("note" in migrated.value, false);
+});
+
+test("a newer chat document is not rewritten", () => {
+  const stored = { version: 3, currentId: "c1", chats: sampleChat.chats, extraFlag: true };
+  const migrated = migrateChats(stored);
+  assert.equal(migrated.newer, true);
+  assert.equal(migrated.rewritten, false);
+  assert.equal(migrated.value.version, 3);
+  const payload = chatsPayload({ ...migrated.value, extra: migrated.extra });
+  assert.equal(payload.version, 3);
+  assert.equal(payload.extraFlag, true);
+  assert.deepEqual(payload.chats, sampleChat.chats);
+});
+
+test("a corrupt chat document is left alone", () => {
+  assert.equal(migrateChats("nope").value, null);
+  assert.equal(migrateChats({ version: 1, chats: "nope" }).value, null);
+});
+
+test("chat key stays chat-app:v1", () => {
+  assert.equal(CHATS_KEY, "chat-app:v1");
+});
