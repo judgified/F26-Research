@@ -28,7 +28,7 @@ Single-page AI chat app (HTML, CSS, vanilla JS, no build step). It is built sect
   - One design system of CSS variables (colors, spacing scale, type scale, radii, shadows) at the top of `styles.css`.
   - Light and dark themes follow the system setting by default and can be changed in Settings.
   - Replies render as markdown with syntax-highlighted code blocks. The libraries are markdown-it and highlight.js, loaded from jsDelivr with SRI hashes. If they fail to load, replies fall back to plain text.
-- **Settings:** `settings.js`. One document (`chat-app:settings`, version 2) for appearance, language, profile, projects and memory. See below.
+- **Settings:** `settings.js`. One document (`chat-app:settings`, version 2) with defaults, validation and migration. See below.
 - **Model integration:** `api.js`.
 
 ## Running it
@@ -55,19 +55,28 @@ The document is stored under `chat-app:settings`, version 2:
   projects: [],
   memory: { mode: "off", entries: [] },
   language: { interface: "en", response: "auto", spoken: "en-US", locale: "system" },
-  model: { endpoint: null, name: null, stream: null }
+  notifications: { responseComplete: false, quietStart: null, quietEnd: null, breakMinutes: null },
+  model: { endpoint: null, name: null, stream: null, choices: [] }
 }
 ```
 
-Defaults match the previous behavior: text size and font stay as they were, motion follows the operating system, memory is off, and the response language stays automatic, so no extra text is sent. Profile instructions, a response style, a project's instructions and files, and memories (only while memory is On) are joined into one note and sent as a system message. The note starts with a line that these are text the user wrote and that they do not add tools or permissions. Nothing in that text can turn a feature on in the app. The composer shows the note that will be sent.
+Defaults match the previous behavior: no extra text is sent, memory is off, notifications are off, text size and font stay as they were, and motion follows the operating system. A `null` model field means "use the constant in `api.js`". Choosing a saved model name, or turning streaming on or off, replaces that constant through `configure()`. "Use the configured model" puts the name from `api.js` back. The API key is not a setting. If a saved document contains one, it is dropped and never written back.
 
-A project chosen in the top bar applies only to that chat. Memory On is the only mode that sends memories. Paused keeps the list but does not send it. The Remember button on a message is disabled unless memory is On, and it does nothing in a private chat. A private chat is marked Private in the sidebar. It stays in the open tab and is left out of `localStorage`. Refreshing the page drops it. A `null` model field means "use the constant in `api.js`". A string or boolean replaces that constant at startup through `configure()`. The API key is not a setting. If a saved document contains one, it is dropped and never written back.
+Profile instructions, a response style, a project's instructions and files, and memories (only while memory is On) are joined into one note and sent as a system message. The note starts with a line that these are text the user wrote and that they do not add tools or permissions. Nothing in that text can turn a feature on in the app. The composer shows the note that will be sent. A response language other than Automatic adds one "Reply in …" line. Automatic adds nothing.
 
-Text size scales the root font size. The font choices are the system font, a serif, a monospace font, and OpenDyslexic. OpenDyslexic is loaded from jsDelivr (`fontsource/fonts/opendyslexic@5.2.5`, the SIL Open Font License 1.1). If that file does not load, the system font is used. Reduce motion turns off animations in the app as well as when the operating system asks for it.
+A project chosen in the top bar applies only to that chat. Memory On is the only mode that sends memories. Paused keeps the list but does not send it. The Remember button on a message is disabled unless memory is On, and it does nothing in a private chat.
 
-Interface language is English, Spanish or Arabic, from `locales/en.json`, `locales/es.json` and `locales/ar.json`. There is no translation library. Arabic sets the page direction to right-to-left. Dates and numbers use the browser locale unless a locale is chosen. The error-card sentences stay in English. A response language other than Automatic adds one "Reply in …" line to the request. That line is text only. Automatic adds nothing. Voice input uses the browser's Web Speech API behind `speech.js`, with its own spoken language. The microphone is used only after the mic button is pressed. The settings screen says this page does not store the audio and that some browsers send it to their own servers.
+A private chat is marked Private in the sidebar. It stays in the open tab and is left out of `localStorage` and out of the download. Refreshing the page drops it.
 
-People who already chose a theme under `chat-app:theme`, or who have a version 1 settings document, keep that theme and their model overrides. The new fields are filled with the defaults above. The old theme key is still written, and the script in `index.html` also applies text size, font, motion and language before the first paint. Chats stay under `chat-app:v1`. A newer settings version is read and written back with its extra fields, not downgraded. Unreadable settings JSON is not overwritten.
+Interface language is English, Spanish or Arabic, from `locales/en.json`, `locales/es.json` and `locales/ar.json`. There is no translation library. Arabic sets the page direction to right-to-left. Dates and numbers use the browser locale unless a locale is chosen. The error-card sentences stay in English. Voice input uses the browser's Web Speech API behind `speech.js`, with its own spoken language. The microphone is used only after the mic button is pressed. The settings screen says this page does not store the audio and that some browsers send it to their own servers.
+
+Notifications ask for permission only when the toggle is turned on. Quiet hours, including a range that crosses midnight, silence reply notifications and break reminders. A break reminder runs only while the page is open.
+
+Download my data saves the settings and the chats that are stored on this device. It does not include private chats or an API key.
+
+Text size scales the root font size. The font choices are the system font, a serif, a monospace font, and OpenDyslexic. OpenDyslexic is loaded from jsDelivr (`fontsource/fonts/opendyslexic@5.2.5`, the SIL Open Font License 1.1). If that file does not load, the system font is used.
+
+People who already chose a theme under `chat-app:theme`, or who have a version 1 settings document, keep that theme and their model overrides. The new fields are filled with the defaults above, so existing chats do not suddenly send notes. The old theme key is still written, and the script in `index.html` also applies text size, font, motion and language before the first paint. Chats stay under `chat-app:v1`. A newer settings version is read and written back with its extra fields, not downgraded. Unreadable settings JSON is not overwritten.
 
 Run the tests from the repo root (Node's built-in test runner, no packages to install):
 

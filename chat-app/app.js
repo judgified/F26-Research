@@ -24,7 +24,7 @@
 import { sendToModel, CONFIG, configure } from "./api.js";
 import {
   CHATS_KEY, loadSettings, saveSettings, updateSettings, modelOverrides, migrateChats, chatsPayload,
-  composeContext,
+  composeContext, shouldNotify, isQuietHours, exportBundle,
 } from "./settings.js";
 import { t, loadLocale, applyTranslations } from "./i18n.js";
 import { createSpeechInput } from "./speech.js";
@@ -117,6 +117,9 @@ const state = {
 
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const currentChat = () => state.chats.find((c) => c.id === state.currentId);
+const FILE_ENDPOINT = CONFIG.ENDPOINT;
+const FILE_MODEL = CONFIG.MODEL;
+const FILE_STREAM = CONFIG.STREAM;
 const modelName = () => (CONFIG.MOCK ? "mock-model" : CONFIG.MODEL);
 const prefersReducedMotion = () =>
   state.settings?.appearance.motion === "reduce" || REDUCED_MOTION.matches;
@@ -302,6 +305,7 @@ async function generate(chat, userNode, { origin = null } = {}) {
     if (result.sources) reply.sources = result.sources;
     if (result.suggestions) reply.suggestions = result.suggestions;
     announce(result.aborted ? "Stopped" : "Reply finished");
+    if (!result.aborted && !reply.error) notifyReply(chat);
   } catch (err) {
     console.error(err);
     reply.content = err.partialText || "";
@@ -1371,8 +1375,8 @@ function renderModelInfo() {
   $("settings-model-name").textContent = modelName();
   $("settings-model-mode").textContent = mode;
   $("settings-provider").textContent = providerName();
-  const inline = $("settings-provider-inline");
-  if (inline) inline.textContent = providerName();
+  const sent = $("settings-data-sent");
+  if (sent) sent.textContent = t("dataSent", { provider: providerName() });
 }
 
 function themePreference() {
@@ -1412,6 +1416,23 @@ function updateContextNote() {
   els.contextNote.textContent = note ? `${t("contextLabel")}: ${note}` : "";
 }
 
+function commitSettings(patch) {
+  const next = updateSettings(state.settings, patch);
+  state.settings = next.value;
+  saveSettings(localStorage, state.settings, { extra: state.settingsExtra });
+  const overrides = modelOverrides(state.settings);
+  configure({
+    ENDPOINT: overrides.ENDPOINT || FILE_ENDPOINT,
+    MODEL: overrides.MODEL || FILE_MODEL,
+    STREAM: overrides.STREAM ?? FILE_STREAM,
+  });
+  applyTheme();
+  renderModelInfo();
+  renderChatList();
+  renderMessages({ scroll: "keep" });
+  return next;
+}
+
 function rememberText(text) {
   const clean = text.trim();
   if (!clean || state.settings.memory.mode !== "on" || currentChat()?.private) return;
@@ -1420,17 +1441,26 @@ function rememberText(text) {
   renderMemoryList();
 }
 
-function commitSettings(patch) {
-  const next = updateSettings(state.settings, patch);
-  state.settings = next.value;
-  saveSettings(localStorage, state.settings, { extra: state.settingsExtra });
-  const overrides = modelOverrides(state.settings);
-  if (Object.keys(overrides).length) configure(overrides);
-  applyTheme();
-  renderModelInfo();
-  renderChatList();
-  renderMessages({ scroll: "keep" });
-  return next;
+function notifyReply(chat) {
+  if (!shouldNotify(state.settings) || typeof Notification === "undefined" || Notification.permission !== "granted") return;
+  try {
+    new Notification(t("notifyTitle"), { body: t("notifyBody", { title: chat.title }) });
+  } catch { /* notifications can fail in a headless browser */ }
+}
+
+let breakTimer = null;
+function scheduleBreak() {
+  clearTimeout(breakTimer);
+  breakTimer = null;
+  const minutes = state.settings?.notifications.breakMinutes;
+  if (!minutes) return;
+  breakTimer = setTimeout(() => {
+    const quiet = isQuietHours(new Date(), state.settings.notifications.quietStart, state.settings.notifications.quietEnd);
+    if (!quiet && typeof Notification !== "undefined" && Notification.permission === "granted") {
+      try { new Notification(t("breakTitle"), { body: t("breakBody", { minutes }) }); } catch { /* ignore */ }
+    }
+    scheduleBreak();
+  }, minutes * 60 * 1000);
 }
 
 function renderProjectSelect() {
@@ -1452,6 +1482,7 @@ function renderSettingLists() {
   renderStyleList();
   renderProjectList();
   renderMemoryList();
+  renderModelList();
 }
 
 function renderStyleList() {
@@ -1531,6 +1562,29 @@ function renderMemoryList() {
   }));
 }
 
+function renderModelList() {
+  const list = $("model-list");
+  const names = [...state.settings.model.choices];
+  list.replaceChildren(...names.map((name) => {
+    const item = el("li");
+    const use = el("button", "button button--small button--secondary", name);
+    use.type = "button";
+    if (state.settings.model.name === name) use.setAttribute("aria-current", "true");
+    use.addEventListener("click", () => commitSettings({ model: { name } }));
+    const remove = el("button", "button button--small button--ghost", t("delete"));
+    remove.type = "button";
+    remove.addEventListener("click", () => {
+      const choices = state.settings.model.choices.filter((item) => item !== name);
+      const model = { choices };
+      if (state.settings.model.name === name) model.name = null;
+      commitSettings({ model });
+      renderModelList();
+    });
+    item.append(use, remove);
+    return item;
+  }));
+}
+
 function fillSettingsForm() {
   const settings = state.settings;
   $("text-size").value = settings.appearance.textSize;
@@ -1545,6 +1599,11 @@ function fillSettingsForm() {
   $("lang-response").value = settings.language.response;
   $("lang-spoken").value = settings.language.spoken;
   $("lang-locale").value = settings.language.locale;
+  $("notify-done").checked = settings.notifications.responseComplete;
+  $("quiet-start").value = settings.notifications.quietStart || "";
+  $("quiet-end").value = settings.notifications.quietEnd || "";
+  $("break-minutes").value = settings.notifications.breakMinutes ?? "";
+  $("stream-toggle").checked = settings.model.stream ?? CONFIG.STREAM;
   renderSettingLists();
 }
 
@@ -1552,14 +1611,6 @@ function bindSettingsForm() {
   $("text-size").addEventListener("change", () => commitSettings({ appearance: { textSize: $("text-size").value } }));
   $("font-choice").addEventListener("change", () => commitSettings({ appearance: { font: $("font-choice").value } }));
   $("motion-choice").addEventListener("change", () => commitSettings({ appearance: { motion: $("motion-choice").value } }));
-  $("lang-interface").addEventListener("change", async () => {
-    commitSettings({ language: { interface: $("lang-interface").value } });
-    await loadLocale(state.settings.language.interface);
-    refreshLanguage();
-  });
-  $("lang-response").addEventListener("change", () => commitSettings({ language: { response: $("lang-response").value } }));
-  $("lang-spoken").addEventListener("change", () => commitSettings({ language: { spoken: $("lang-spoken").value } }));
-  $("lang-locale").addEventListener("change", () => { commitSettings({ language: { locale: $("lang-locale").value } }); renderChatList(); });
   for (const id of ["profile-name", "profile-call", "profile-role", "profile-instructions"]) {
     $(id).addEventListener("change", () => commitSettings({
       profile: {
@@ -1598,6 +1649,49 @@ function bindSettingsForm() {
     commitSettings({ memory: { entries: [...state.settings.memory.entries, { id: uid(), text }] } });
     $("memory-text").value = "";
     renderMemoryList();
+  });
+  $("lang-interface").addEventListener("change", async () => {
+    commitSettings({ language: { interface: $("lang-interface").value } });
+    await loadLocale(state.settings.language.interface);
+    refreshLanguage();
+  });
+  $("lang-response").addEventListener("change", () => commitSettings({ language: { response: $("lang-response").value } }));
+  $("lang-spoken").addEventListener("change", () => commitSettings({ language: { spoken: $("lang-spoken").value } }));
+  $("lang-locale").addEventListener("change", () => { commitSettings({ language: { locale: $("lang-locale").value } }); renderChatList(); });
+  $("notify-done").addEventListener("change", async () => {
+    if ($("notify-done").checked && typeof Notification !== "undefined" && Notification.permission === "default") {
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") $("notify-done").checked = false;
+    }
+    commitSettings({ notifications: { responseComplete: $("notify-done").checked } });
+  });
+  $("quiet-start").addEventListener("change", () => commitSettings({ notifications: { quietStart: $("quiet-start").value } }));
+  $("quiet-end").addEventListener("change", () => commitSettings({ notifications: { quietEnd: $("quiet-end").value } }));
+  $("break-minutes").addEventListener("change", () => {
+    commitSettings({ notifications: { breakMinutes: $("break-minutes").value } });
+    scheduleBreak();
+  });
+  $("stream-toggle").addEventListener("change", () => commitSettings({ model: { stream: $("stream-toggle").checked } }));
+  $("model-add").addEventListener("click", () => {
+    const name = $("model-choice").value.trim();
+    if (!name) return;
+    commitSettings({ model: { choices: [...state.settings.model.choices, name], name } });
+    $("model-choice").value = "";
+    renderModelList();
+  });
+  $("model-reset").addEventListener("click", () => {
+    commitSettings({ model: { name: null } });
+    renderModelList();
+  });
+  $("export-data").addEventListener("click", () => {
+    const bundle = exportBundle(state.settings, state.chats);
+    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = el("a");
+    link.href = url;
+    link.download = "chat-app-export.json";
+    link.click();
+    URL.revokeObjectURL(url);
   });
 }
 
@@ -1698,4 +1792,5 @@ renderMessages({ scroll: "bottom" });
 renderProjectSelect();
 updateContextNote();
 updateComposer();
+scheduleBreak();
 loadLocale(state.settings.language.interface).then((ok) => { if (ok) refreshLanguage(); });

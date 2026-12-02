@@ -63,6 +63,7 @@
       <button type="button" class="button button--ghost sidebar__new" id="private-chat">
         <span data-i18n="privateChat">Private chat</span>
       </button>
+
       <div class="sidebar__search">
         <label class="visually-hidden" for="chat-search">Search chats</label>
         <input type="search" class="input" id="chat-search" placeholder="Search chats" data-i18n-placeholder="search" autocomplete="off">
@@ -268,6 +269,15 @@
       <p class="field-hint" id="voice-note" data-i18n="voiceNote"></p>
     </section>
 
+    <section class="dialog__section" aria-labelledby="settings-notify">
+      <h3 id="settings-notify" data-i18n="notifications">Notifications</h3>
+      <label class="check"><input type="checkbox" id="notify-done"> <span data-i18n="notifyDone">Notify when a reply finishes</span></label>
+      <label class="field"><span data-i18n="quietStart">Quiet hours start</span><input class="input" id="quiet-start" type="time" value=""></label>
+      <label class="field"><span data-i18n="quietEnd">Quiet hours end</span><input class="input" id="quiet-end" type="time"></label>
+      <label class="field"><span data-i18n="breakEvery">Break reminder, in minutes</span><input class="input" id="break-minutes" inputmode="numeric" placeholder="30"></label>
+      <p class="field-hint" data-i18n="breakHint"></p>
+    </section>
+
     <section class="dialog__section" aria-labelledby="settings-model">
       <h3 id="settings-model" data-i18n="model">Model</h3>
       <dl class="facts">
@@ -275,12 +285,21 @@
         <dt data-i18n="mode">Mode</dt><dd id="settings-model-mode"></dd>
         <dt data-i18n="provider">Provider</dt><dd id="settings-provider"></dd>
       </dl>
+      <label class="check"><input type="checkbox" id="stream-toggle"> <span data-i18n="streamReplies">Stream replies</span></label>
+      <div class="inline-add">
+        <input class="input" id="model-choice" data-i18n-placeholder="modelName" placeholder="Add a model name">
+        <button type="button" class="button button--secondary button--small" id="model-add" data-i18n="addModel">Add</button>
+      </div>
+      <ul class="setting-list" id="model-list"></ul>
+      <button type="button" class="button button--ghost button--small" id="model-reset" data-i18n="configuredModel">Use the configured model</button>
     </section>
 
     <section class="dialog__section" aria-labelledby="settings-data">
-      <h3 id="settings-data">Your data</h3>
-      <p>Your chats are stored only in this browser on this device (in its local storage). They are not uploaded anywhere by this app, and clearing your browser data deletes them.</p>
-      <p>When you send a message, the messages in the current conversation are sent to the AI provider (<strong id="settings-provider-inline"></strong>) so it can write a reply. That provider's own privacy terms apply to what it receives. In mock mode, nothing leaves your browser.</p>
+      <h3 id="settings-data" data-i18n="yourData">Your data</h3>
+      <p data-i18n="dataStored"></p>
+      <p id="settings-data-sent"></p>
+      <p data-i18n="privacyLimits"></p>
+      <button type="button" class="button button--secondary" id="export-data" data-i18n="exportData">Download my data</button>
     </section>
     </div>
   </dialog>

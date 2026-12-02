@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   CHATS_KEY, CHATS_VERSION, LEGACY_THEME_KEY, SETTINGS_KEY,
-  chatsPayload, composeContext, defaultSettings, loadSettings, migrateChats, migrateSettings,
-  modelOverrides, saveSettings, updateSettings, validateSettings, withTheme,
+  chatsPayload, composeContext, defaultSettings, exportBundle, isQuietHours, loadSettings,
+  migrateChats, migrateSettings, modelOverrides, persistableChats, saveSettings,
+  shouldNotify, updateSettings, validateSettings, withTheme,
 } from "./settings.js";
 
 function memoryStorage(initial = {}) {
@@ -32,13 +33,8 @@ const sampleChat = {
 test("defaults are system theme and no model override", () => {
   const settings = defaultSettings();
   assert.equal(settings.version, 2);
-  assert.equal(settings.appearance.textSize, "default");
-  assert.equal(settings.appearance.font, "system");
-  assert.equal(settings.appearance.motion, "system");
-  assert.equal(settings.language.interface, "en");
-  assert.equal(settings.language.response, "auto");
   assert.equal(settings.appearance.theme, "system");
-  assert.deepEqual(settings.model, { endpoint: null, name: null, stream: null });
+  assert.deepEqual(settings.model, { endpoint: null, name: null, stream: null, choices: [] });
   assert.deepEqual(modelOverrides(settings), {});
 });
 
@@ -95,8 +91,8 @@ test("an existing settings document wins over the legacy theme key", () => {
   );
   assert.equal(migrated.value.appearance.theme, "light");
   assert.equal(migrated.value.version, 2);
-  assert.equal(migrated.value.appearance.textSize, "default");
-  assert.equal(migrated.value.language.response, "auto");
+  assert.equal(migrated.value.profile.instructions, "");
+  assert.equal(migrated.value.memory.mode, "off");
   assert.equal(migrated.rewritten, true);
 });
 
@@ -186,7 +182,7 @@ test("chat key stays chat-app:v1", () => {
   assert.equal(CHATS_KEY, "chat-app:v1");
 });
 
-test("version 1 settings keep the theme and do not add a language line", () => {
+test("version 1 settings keep the theme and do not add notes", () => {
   const migrated = migrateSettings({
     version: 1,
     appearance: { theme: "dark" },
@@ -194,17 +190,11 @@ test("version 1 settings keep the theme and do not add a language line", () => {
   }, {});
   assert.equal(migrated.value.appearance.theme, "dark");
   assert.equal(migrated.value.appearance.textSize, "default");
+  assert.equal(migrated.value.appearance.font, "system");
+  assert.equal(migrated.value.appearance.motion, "system");
   assert.equal(migrated.value.model.name, "kept-model");
   assert.equal(composeContext(migrated.value), "");
-});
-
-test("a chosen response language is one line of text", () => {
-  const settings = updateSettings(defaultSettings(), { language: { response: "es" } }).value;
-  const text = composeContext(settings);
-  assert.equal(typeof text, "string");
-  assert.match(text, /Reply in Spanish/);
-  assert.match(text, /text only/);
-  assert.equal(composeContext(defaultSettings()), "");
+  assert.equal(shouldNotify(migrated.value, new Date("2026-01-01T12:00:00")), false);
 });
 
 test("instructions, styles, projects and memory are text and never a capability", () => {
@@ -227,13 +217,25 @@ test("instructions, styles, projects and memory are text and never a capability"
   assert.match(text, /hello/);
   assert.match(text, /Likes tea/);
   assert.match(text, /Reply in Spanish/);
+  assert.equal("tools" in settings, false);
   const paused = updateSettings(settings, { memory: { mode: "paused" } }).value;
   assert.doesNotMatch(composeContext(paused), /Likes tea/);
   const off = updateSettings(settings, { memory: { mode: "off" } }).value;
   assert.doesNotMatch(composeContext(off), /Likes tea/);
 });
 
-test("private chats are left out of the saved store", () => {
+test("quiet hours block notifications, including overnight", () => {
+  const settings = updateSettings(defaultSettings(), {
+    notifications: { responseComplete: true, quietStart: "22:00", quietEnd: "07:00" },
+  }).value;
+  assert.equal(isQuietHours(new Date("2026-06-01T23:30:00"), "22:00", "07:00"), true);
+  assert.equal(isQuietHours(new Date("2026-06-01T12:00:00"), "22:00", "07:00"), false);
+  assert.equal(shouldNotify(settings, new Date("2026-06-01T23:30:00")), false);
+  assert.equal(shouldNotify(settings, new Date("2026-06-01T12:00:00")), true);
+  assert.equal(shouldNotify(defaultSettings(), new Date("2026-06-01T12:00:00")), false);
+});
+
+test("private chats are left out of the saved store and the export", () => {
   const chats = [
     { id: "keep", private: false, title: "Saved" },
     { id: "temp", private: true, title: "Secret chat" },
@@ -241,5 +243,8 @@ test("private chats are left out of the saved store", () => {
   const payload = chatsPayload({ version: 1, chats, currentId: "temp" });
   assert.deepEqual(payload.chats.map((chat) => chat.id), ["keep"]);
   assert.equal(payload.currentId, null);
-  assert.equal(JSON.stringify(payload).includes("Secret chat"), false);
+  const bundle = exportBundle(updateSettings(defaultSettings(), { API_KEY: "secret-value" }).value, chats);
+  const raw = JSON.stringify(bundle);
+  assert.equal(raw.includes("Secret chat"), false);
+  assert.equal(raw.includes("secret-value"), false);
 });

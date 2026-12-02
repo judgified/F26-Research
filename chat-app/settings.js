@@ -41,6 +41,7 @@ export const CHATS_VERSION = 1;
  * @property {string | null} endpoint
  * @property {string | null} name
  * @property {boolean | null} stream
+ * @property {string[]} choices  Extra model names the user keeps for the one endpoint.
  */
 
 /**
@@ -60,7 +61,7 @@ export const SPOKEN_LANGS = ["en-US", "es-MX", "ar-SA"];
 export const LOCALES = ["system", "en-US", "es-MX", "ar-EG"];
 
 const RESPONSE_NAMES = { en: "English", es: "Spanish", ar: "Arabic" };
-const KNOWN_KEYS = ["version", "appearance", "profile", "projects", "memory", "language", "model"];
+const KNOWN_KEYS = ["version", "appearance", "profile", "projects", "memory", "language", "notifications", "model"];
 const MAX_URL_LENGTH = 2000;
 const MAX_MODEL_LENGTH = 200;
 const MAX_SHORT = 80;
@@ -78,7 +79,8 @@ export function defaultSettings() {
     projects: [],
     memory: { mode: "off", entries: [] },
     language: { interface: "en", response: "auto", spoken: "en-US", locale: "system" },
-    model: { endpoint: null, name: null, stream: null },
+    notifications: { responseComplete: false, quietStart: null, quietEnd: null, breakMinutes: null },
+    model: { endpoint: null, name: null, stream: null, choices: [] },
   };
 }
 
@@ -129,11 +131,15 @@ export function validateSettings(input) {
     locale: oneOf(languageIn.locale, LOCALES, "system", "language.locale", "Locale was reset.", issues, { allowEmpty: true }),
   };
 
+  const notesIn = isObject(source.notifications) ? source.notifications : {};
+  const notifications = cleanNotifications(notesIn, issues);
+
   const modelIn = isObject(source.model) ? source.model : {};
   const model = {
     endpoint: validateEndpoint(modelIn.endpoint, issues),
     name: validateModelName(modelIn.name, issues),
     stream: validateStream(modelIn.stream, issues),
+    choices: cleanChoices(modelIn.choices, issues),
   };
 
   if ("apiKey" in source || "API_KEY" in source || (isObject(source.model) && ("apiKey" in source.model || "API_KEY" in source.model))) {
@@ -141,7 +147,7 @@ export function validateSettings(input) {
   }
 
   return {
-    value: { ...defaults, version: SETTINGS_VERSION, appearance, profile, projects, memory, language, model },
+    value: { ...defaults, version: SETTINGS_VERSION, appearance, profile, projects, memory, language, notifications, model },
     issues,
   };
 }
@@ -160,6 +166,7 @@ export function updateSettings(current, patch = {}) {
     profile: { ...base.profile, ...nextPatch.profile },
     memory: { ...base.memory, ...nextPatch.memory },
     language: { ...base.language, ...nextPatch.language },
+    notifications: { ...base.notifications, ...nextPatch.notifications },
     model: { ...base.model, ...nextPatch.model },
     projects: nextPatch.projects ?? base.projects,
   };
@@ -293,6 +300,32 @@ export function persistableChats(chats) {
   return (Array.isArray(chats) ? chats : []).filter((chat) => chat && chat.private !== true);
 }
 
+/**
+ * @param {Date} date
+ * @param {string | null} start  "HH:MM"
+ * @param {string | null} end
+ */
+export function isQuietHours(date, start, end) {
+  const from = clockMinutes(start);
+  const to = clockMinutes(end);
+  if (from == null || to == null || from === to) return false;
+  const now = date.getHours() * 60 + date.getMinutes();
+  if (from < to) return now >= from && now < to;
+  return now >= from || now < to;
+}
+
+/** @param {ReturnType<typeof defaultSettings>} settings @param {Date} [now] */
+export function shouldNotify(settings, now = new Date()) {
+  if (!settings.notifications.responseComplete) return false;
+  return !isQuietHours(now, settings.notifications.quietStart, settings.notifications.quietEnd);
+}
+
+/** @param {ReturnType<typeof defaultSettings>} settings @param {any[]} chats */
+export function exportBundle(settings, chats) {
+  const { value } = validateSettings(settings);
+  return { settings: value, chats: persistableChats(chats) };
+}
+
 /* -------------------------------------------------------------------------- *
  * Chat store. Version 1 is `{ version, chats, currentId }`. Nodes are kept
  * as they are; app.js decides what a pending or string error means.
@@ -421,6 +454,48 @@ function cleanEntries(value, issues) {
     if (id && text) entries.push({ id, text });
   }
   return entries;
+}
+
+function cleanChoices(value, issues) {
+  if (value == null) return [];
+  if (!Array.isArray(value)) {
+    issues.push({ path: "model.choices", message: "The model list was reset." });
+    return [];
+  }
+  const choices = [];
+  for (const item of value.slice(0, MAX_LIST)) {
+    const name = validateModelName(item, issues);
+    if (name && !choices.includes(name)) choices.push(name);
+  }
+  return choices;
+}
+
+function cleanNotifications(value, issues) {
+  const responseComplete = value.responseComplete === true;
+  const quietStart = clock(value.quietStart, "notifications.quietStart", issues);
+  const quietEnd = clock(value.quietEnd, "notifications.quietEnd", issues);
+  let breakMinutes = null;
+  if (value.breakMinutes != null && value.breakMinutes !== "") {
+    const minutes = Number(value.breakMinutes);
+    if (Number.isInteger(minutes) && minutes >= 5 && minutes <= 180) breakMinutes = minutes;
+    else issues.push({ path: "notifications.breakMinutes", message: "Break reminder must be 5 to 180 minutes." });
+  }
+  return { responseComplete, quietStart, quietEnd, breakMinutes };
+}
+
+function clock(value, path, issues) {
+  if (value == null || value === "") return null;
+  if (typeof value !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) {
+    issues.push({ path, message: "Use a time like 22:00." });
+    return null;
+  }
+  return value;
+}
+
+function clockMinutes(value) {
+  if (typeof value !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) return null;
+  const [hours, minutes] = value.split(":").map(Number);
+  return hours * 60 + minutes;
 }
 
 function validateEndpoint(endpoint, issues) {
