@@ -11,15 +11,26 @@
   <script>
     (function () {
       var pref = "system";
+      var appearance = {};
+      var language = {};
       try {
         var raw = localStorage.getItem("chat-app:settings");
         var saved = raw ? JSON.parse(raw) : null;
-        var fromSettings = saved && saved.appearance && saved.appearance.theme;
-        pref = fromSettings || localStorage.getItem("chat-app:theme") || "system";
+        appearance = (saved && saved.appearance) || {};
+        language = (saved && saved.language) || {};
+        pref = appearance.theme || localStorage.getItem("chat-app:theme") || "system";
       } catch (e) {}
       if (pref !== "light" && pref !== "dark" && pref !== "system") pref = "system";
       var dark = pref === "dark" || (pref === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
-      document.documentElement.dataset.theme = dark ? "dark" : "light";
+      var root = document.documentElement;
+      root.dataset.theme = dark ? "dark" : "light";
+      if (appearance.textSize && appearance.textSize !== "default") root.dataset.textSize = appearance.textSize;
+      if (appearance.font && appearance.font !== "system") root.dataset.font = appearance.font;
+      if (appearance.motion === "reduce") root.dataset.motion = "reduce";
+      if (language.interface === "es" || language.interface === "ar") {
+        root.lang = language.interface;
+        root.dir = language.interface === "ar" ? "rtl" : "ltr";
+      }
     })();
   </script>
   <!-- Markdown and syntax highlighting. The app falls back to plain text if these fail to load. -->
@@ -38,7 +49,7 @@
     <!-- Sidebar: column on wide screens, off-canvas drawer on narrow ones -->
     <aside class="sidebar" id="sidebar" aria-label="Chats">
       <div class="sidebar__header">
-        <span class="sidebar__title">Chats</span>
+        <span class="sidebar__title" data-i18n="chats">Chats</span>
         <button type="button" class="icon-button" id="sidebar-close" aria-label="Close sidebar"
                 aria-controls="sidebar" title="Close sidebar">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>
@@ -47,12 +58,11 @@
 
       <button type="button" class="button button--secondary sidebar__new" id="new-chat">
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
-        New chat
+        <span data-i18n="newChat">New chat</span>
       </button>
-
       <div class="sidebar__search">
         <label class="visually-hidden" for="chat-search">Search chats</label>
-        <input type="search" class="input" id="chat-search" placeholder="Search chats" autocomplete="off">
+        <input type="search" class="input" id="chat-search" placeholder="Search chats" data-i18n-placeholder="search" autocomplete="off">
       </div>
 
       <nav class="sidebar__history" aria-label="Chat history">
@@ -63,7 +73,7 @@
       <div class="sidebar__footer">
         <button type="button" class="button button--ghost" id="open-settings" aria-haspopup="dialog">
           <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>
-          Settings
+          <span data-i18n="settings">Settings</span>
         </button>
       </div>
     </aside>
@@ -94,7 +104,7 @@
         <div class="messages__inner" id="messages-inner">
           <div class="empty-state" id="messages-empty">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4z"/></svg>
-            <p>Send a message to start the conversation.</p>
+            <p data-i18n="emptyChat">Send a message to start the conversation.</p>
           </div>
         </div>
       </section>
@@ -113,8 +123,11 @@
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg>
           </button>
           <input type="file" id="file-input" hidden multiple>
-          <label class="visually-hidden" for="prompt">Message</label>
-          <textarea id="prompt" rows="1" placeholder="Message" enterkeyhint="send"
+          <button type="button" class="icon-button" id="mic" data-i18n-label="mic" aria-label="Dictate" title="Dictate">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4"/></svg>
+          </button>
+          <label class="visually-hidden" for="prompt" data-i18n="message">Message</label>
+          <textarea id="prompt" rows="1" placeholder="Message" data-i18n-placeholder="message" enterkeyhint="send"
                     aria-describedby="prompt-hint"></textarea>
           <button type="submit" class="icon-button icon-button--send" id="send" aria-label="Send message" title="Send">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
@@ -123,9 +136,10 @@
             <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none"/></svg>
           </button>
         </div>
+        <p class="context-note" id="context-note" hidden></p>
         <p class="composer__footer">
-          <span class="composer__hint" id="prompt-hint">Enter to send, Shift+Enter for a new line. </span>
-          AI can make mistakes. Check important information.
+          <span class="composer__hint" id="prompt-hint" data-i18n="hint">Enter to send, Shift+Enter for a new line. </span>
+          <span data-i18n="mistakes">AI can make mistakes. Check important information.</span>
         </p>
       </form>
     </main>
@@ -133,28 +147,86 @@
 
   <dialog class="dialog" id="settings-dialog" aria-labelledby="settings-title">
     <div class="dialog__header">
-      <h2 class="dialog__title" id="settings-title">Settings</h2>
+      <h2 class="dialog__title" id="settings-title" data-i18n="settings">Settings</h2>
       <button type="button" class="icon-button" id="settings-close" aria-label="Close settings" title="Close">
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
       </button>
     </div>
 
+    <div class="dialog__body">
     <section class="dialog__section" aria-labelledby="settings-theme">
-      <h3 id="settings-theme">Appearance</h3>
+      <h3 id="settings-theme" data-i18n="appearance">Appearance</h3>
       <fieldset class="segmented" id="theme-options">
-        <legend class="visually-hidden">Theme</legend>
-        <label><input type="radio" name="theme" value="system"> System</label>
-        <label><input type="radio" name="theme" value="light"> Light</label>
-        <label><input type="radio" name="theme" value="dark"> Dark</label>
+        <legend class="visually-hidden" data-i18n="theme">Theme</legend>
+        <label><input type="radio" name="theme" value="system"> <span data-i18n="system">System</span></label>
+        <label><input type="radio" name="theme" value="light"> <span data-i18n="light">Light</span></label>
+        <label><input type="radio" name="theme" value="dark"> <span data-i18n="dark">Dark</span></label>
       </fieldset>
+      <label class="field"><span data-i18n="textSize">Text size</span>
+        <select class="input" id="text-size">
+          <option value="small" data-i18n="small">Small</option>
+          <option value="default" data-i18n="medium">Default</option>
+          <option value="large" data-i18n="large">Large</option>
+          <option value="xlarge" data-i18n="extraLarge">Extra large</option>
+        </select>
+      </label>
+      <label class="field"><span data-i18n="font">Font</span>
+        <select class="input" id="font-choice">
+          <option value="system" data-i18n="fontSystem">System</option>
+          <option value="serif" data-i18n="fontSerif">Serif</option>
+          <option value="mono" data-i18n="fontMono">Mono</option>
+          <option value="dyslexic" data-i18n="fontDyslexic">OpenDyslexic</option>
+        </select>
+      </label>
+      <label class="field"><span data-i18n="motion">Motion</span>
+        <select class="input" id="motion-choice">
+          <option value="system" data-i18n="motionSystem">Follow system</option>
+          <option value="reduce" data-i18n="motionReduce">Reduce motion</option>
+        </select>
+      </label>
+    </section>
+
+    <section class="dialog__section" aria-labelledby="settings-language">
+      <h3 id="settings-language" data-i18n="language">Language</h3>
+      <label class="field"><span data-i18n="interfaceLanguage">Interface language</span>
+        <select class="input" id="lang-interface">
+          <option value="en">English</option>
+          <option value="es">Español</option>
+          <option value="ar">العربية</option>
+        </select>
+      </label>
+      <label class="field"><span data-i18n="responseLanguage">Response language</span>
+        <select class="input" id="lang-response">
+          <option value="auto" data-i18n="auto">Automatic</option>
+          <option value="en" data-i18n="english">English</option>
+          <option value="es" data-i18n="spanish">Spanish</option>
+          <option value="ar" data-i18n="arabic">Arabic</option>
+        </select>
+      </label>
+      <label class="field"><span data-i18n="spokenLanguage">Spoken language</span>
+        <select class="input" id="lang-spoken">
+          <option value="en-US">English (US)</option>
+          <option value="es-MX">Español (MX)</option>
+          <option value="ar-SA">العربية</option>
+        </select>
+      </label>
+      <label class="field"><span data-i18n="localeLabel">Dates and numbers</span>
+        <select class="input" id="lang-locale">
+          <option value="system" data-i18n="system">System</option>
+          <option value="en-US">en-US</option>
+          <option value="es-MX">es-MX</option>
+          <option value="ar-EG">ar-EG</option>
+        </select>
+      </label>
+      <p class="field-hint" id="voice-note" data-i18n="voiceNote"></p>
     </section>
 
     <section class="dialog__section" aria-labelledby="settings-model">
-      <h3 id="settings-model">Model</h3>
+      <h3 id="settings-model" data-i18n="model">Model</h3>
       <dl class="facts">
-        <dt>Model</dt><dd id="settings-model-name"></dd>
-        <dt>Mode</dt><dd id="settings-model-mode"></dd>
-        <dt>Provider</dt><dd id="settings-provider"></dd>
+        <dt data-i18n="model">Model</dt><dd id="settings-model-name"></dd>
+        <dt data-i18n="mode">Mode</dt><dd id="settings-model-mode"></dd>
+        <dt data-i18n="provider">Provider</dt><dd id="settings-provider"></dd>
       </dl>
     </section>
 
@@ -163,6 +235,7 @@
       <p>Your chats are stored only in this browser on this device (in its local storage). They are not uploaded anywhere by this app, and clearing your browser data deletes them.</p>
       <p>When you send a message, the messages in the current conversation are sent to the AI provider (<strong id="settings-provider-inline"></strong>) so it can write a reply. That provider's own privacy terms apply to what it receives. In mock mode, nothing leaves your browser.</p>
     </section>
+    </div>
   </dialog>
 </body>
 </html>

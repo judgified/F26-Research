@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   CHATS_KEY, CHATS_VERSION, LEGACY_THEME_KEY, SETTINGS_KEY,
-  chatsPayload, defaultSettings, loadSettings, migrateChats, migrateSettings,
-  modelOverrides, saveSettings, validateSettings, withTheme,
+  chatsPayload, composeContext, defaultSettings, loadSettings, migrateChats, migrateSettings,
+  modelOverrides, saveSettings, updateSettings, validateSettings, withTheme,
 } from "./settings.js";
 
 function memoryStorage(initial = {}) {
@@ -31,7 +31,12 @@ const sampleChat = {
 
 test("defaults are system theme and no model override", () => {
   const settings = defaultSettings();
-  assert.equal(settings.version, 1);
+  assert.equal(settings.version, 2);
+  assert.equal(settings.appearance.textSize, "default");
+  assert.equal(settings.appearance.font, "system");
+  assert.equal(settings.appearance.motion, "system");
+  assert.equal(settings.language.interface, "en");
+  assert.equal(settings.language.response, "auto");
   assert.equal(settings.appearance.theme, "system");
   assert.deepEqual(settings.model, { endpoint: null, name: null, stream: null });
   assert.deepEqual(modelOverrides(settings), {});
@@ -89,7 +94,10 @@ test("an existing settings document wins over the legacy theme key", () => {
     { legacyTheme: "dark" },
   );
   assert.equal(migrated.value.appearance.theme, "light");
-  assert.equal(migrated.rewritten, false);
+  assert.equal(migrated.value.version, 2);
+  assert.equal(migrated.value.appearance.textSize, "default");
+  assert.equal(migrated.value.language.response, "auto");
+  assert.equal(migrated.rewritten, true);
 });
 
 test("a newer settings document is not downgraded", () => {
@@ -176,4 +184,25 @@ test("a corrupt chat document is left alone", () => {
 
 test("chat key stays chat-app:v1", () => {
   assert.equal(CHATS_KEY, "chat-app:v1");
+});
+
+test("version 1 settings keep the theme and do not add a language line", () => {
+  const migrated = migrateSettings({
+    version: 1,
+    appearance: { theme: "dark" },
+    model: { endpoint: null, name: "kept-model", stream: null },
+  }, {});
+  assert.equal(migrated.value.appearance.theme, "dark");
+  assert.equal(migrated.value.appearance.textSize, "default");
+  assert.equal(migrated.value.model.name, "kept-model");
+  assert.equal(composeContext(migrated.value), "");
+});
+
+test("a chosen response language is one line of text", () => {
+  const settings = updateSettings(defaultSettings(), { language: { response: "es" } }).value;
+  const text = composeContext(settings);
+  assert.equal(typeof text, "string");
+  assert.match(text, /Reply in Spanish/);
+  assert.match(text, /text only/);
+  assert.equal(composeContext(defaultSettings()), "");
 });

@@ -1,40 +1,27 @@
 /**
  * settings.js: the app's settings and the versioned chat store.
  *
- * Settings are one document in localStorage (`chat-app:settings`). Defaults,
- * validation and migration live here so every later setting goes through the
- * same path. Chat history stays in its own key (`chat-app:v1`); this module
- * only versions that document, it does not interpret messages.
+ * One document in localStorage (`chat-app:settings`). Defaults, validation
+ * and migration live here. Chat history stays in `chat-app:v1`.
  *
- * Nothing here reads `window`. Pass a Storage-like object (`getItem`,
- * `setItem`) so the logic can be tested in Node.
+ * Nothing here reads `window`. Pass a Storage-like object so Node can test it.
  *
- * Model fields are overrides. `null` means "use the constant in api.js".
+ * Model endpoint/name/stream are overrides. null means "use api.js".
  * The API key is never part of this document.
+ * A response language is text. composeContext only returns a string.
  */
 
 export const SETTINGS_KEY = "chat-app:settings";
 export const LEGACY_THEME_KEY = "chat-app:theme";
 export const CHATS_KEY = "chat-app:v1";
 
-export const SETTINGS_VERSION = 1;
+export const SETTINGS_VERSION = 2;
 export const CHATS_VERSION = 1;
 
 /** @typedef {"system" | "light" | "dark"} ThemePreference */
-
-/**
- * @typedef {Object} ModelSettings
- * @property {string | null} endpoint  Full chat-completions URL, or null to use CONFIG.ENDPOINT.
- * @property {string | null} name      Model name, or null to use CONFIG.MODEL.
- * @property {boolean | null} stream   Or null to use CONFIG.STREAM.
- */
-
-/**
- * @typedef {Object} AppSettings
- * @property {number} version
- * @property {{ theme: ThemePreference }} appearance
- * @property {ModelSettings} model
- */
+/** @typedef {"small" | "default" | "large" | "xlarge"} TextSize */
+/** @typedef {"system" | "serif" | "mono" | "dyslexic"} FontChoice */
+/** @typedef {"system" | "reduce"} MotionChoice */
 
 /**
  * @typedef {Object} SettingsIssue
@@ -43,41 +30,56 @@ export const CHATS_VERSION = 1;
  */
 
 export const THEMES = ["system", "light", "dark"];
+export const TEXT_SIZES = ["small", "default", "large", "xlarge"];
+export const FONTS = ["system", "serif", "mono", "dyslexic"];
+export const MOTIONS = ["system", "reduce"];
+export const INTERFACE_LANGS = ["en", "es", "ar"];
+export const RESPONSE_LANGS = ["auto", "en", "es", "ar"];
+export const SPOKEN_LANGS = ["en-US", "es-MX", "ar-SA"];
+export const LOCALES = ["system", "en-US", "es-MX", "ar-EG"];
 
+const RESPONSE_NAMES = { en: "English", es: "Spanish", ar: "Arabic" };
+const KNOWN_KEYS = ["version", "appearance", "language", "model"];
 const MAX_URL_LENGTH = 2000;
 const MAX_MODEL_LENGTH = 200;
 
-/** @returns {AppSettings} */
+/** @returns {ReturnType<typeof defaultSettings>} */
 export function defaultSettings() {
   return {
     version: SETTINGS_VERSION,
-    appearance: { theme: "system" },
+    appearance: { theme: "system", textSize: "default", font: "system", motion: "system" },
+    language: { interface: "en", response: "auto", spoken: "en-US", locale: "system" },
     model: { endpoint: null, name: null, stream: null },
   };
 }
 
 /**
- * Repair a value into a valid settings document. Unknown keys are dropped.
- * Invalid fields become their defaults, and each repair is listed in `issues`.
- *
  * @param {unknown} input
- * @returns {{ value: AppSettings, issues: SettingsIssue[] }}
+ * @returns {{ value: ReturnType<typeof defaultSettings>, issues: SettingsIssue[] }}
  */
 export function validateSettings(input) {
   const issues = [];
   const source = isObject(input) ? input : {};
   if (!isObject(input)) issues.push({ path: "", message: "Settings must be an object." });
+  const defaults = defaultSettings();
 
-  const appearance = isObject(source.appearance) ? source.appearance : {};
-  if (source.appearance != null && !isObject(source.appearance)) {
-    issues.push({ path: "appearance", message: "Appearance must be an object." });
-  }
-  const theme = validateTheme(appearance.theme, issues);
+  const appearanceIn = isObject(source.appearance) ? source.appearance : {};
+  const appearance = {
+    theme: oneOf(appearanceIn.theme, THEMES, "system", "appearance.theme", "Theme must be system, light or dark.", issues, { allowEmpty: true }),
+    textSize: oneOf(appearanceIn.textSize, TEXT_SIZES, "default", "appearance.textSize", "Text size was reset.", issues, { allowEmpty: true }),
+    font: oneOf(appearanceIn.font, FONTS, "system", "appearance.font", "Font was reset.", issues, { allowEmpty: true }),
+    motion: oneOf(appearanceIn.motion, MOTIONS, "system", "appearance.motion", "Motion was reset.", issues, { allowEmpty: true }),
+  };
+
+  const languageIn = isObject(source.language) ? source.language : {};
+  const language = {
+    interface: oneOf(languageIn.interface, INTERFACE_LANGS, "en", "language.interface", "Interface language was reset.", issues, { allowEmpty: true }),
+    response: oneOf(languageIn.response, RESPONSE_LANGS, "auto", "language.response", "Response language was reset.", issues, { allowEmpty: true }),
+    spoken: oneOf(languageIn.spoken, SPOKEN_LANGS, "en-US", "language.spoken", "Spoken language was reset.", issues, { allowEmpty: true }),
+    locale: oneOf(languageIn.locale, LOCALES, "system", "language.locale", "Locale was reset.", issues, { allowEmpty: true }),
+  };
 
   const modelIn = isObject(source.model) ? source.model : {};
-  if (source.model != null && !isObject(source.model)) {
-    issues.push({ path: "model", message: "Model must be an object." });
-  }
   const model = {
     endpoint: validateEndpoint(modelIn.endpoint, issues),
     name: validateModelName(modelIn.name, issues),
@@ -88,47 +90,58 @@ export function validateSettings(input) {
     issues.push({ path: "apiKey", message: "The API key is not stored in settings." });
   }
 
-  return { value: { version: SETTINGS_VERSION, appearance: { theme }, model }, issues };
+  return {
+    value: { ...defaults, version: SETTINGS_VERSION, appearance, language, model },
+    issues,
+  };
 }
 
 /**
- * Turn whatever is stored, plus the old theme key, into a version-1 document.
- * A newer document is not rewritten: known fields are read and the rest is
- * returned in `extra` so a later save can put it back.
- *
- * @param {unknown} stored          Parsed `chat-app:settings`, or null.
+ * @param {ReturnType<typeof defaultSettings>} current
+ * @param {object} patch
+ */
+export function updateSettings(current, patch = {}) {
+  const base = isObject(current) ? current : defaultSettings();
+  const nextPatch = isObject(patch) ? patch : {};
+  const merged = {
+    ...base,
+    ...nextPatch,
+    appearance: { ...base.appearance, ...nextPatch.appearance },
+    language: { ...base.language, ...nextPatch.language },
+    model: { ...base.model, ...nextPatch.model },
+  };
+  const result = validateSettings(merged);
+  if (typeof base.version === "number" && base.version > SETTINGS_VERSION) result.value.version = base.version;
+  return result;
+}
+
+/** @param {ReturnType<typeof defaultSettings>} settings @param {ThemePreference} theme */
+export function withTheme(settings, theme) {
+  return updateSettings(settings, { appearance: { theme } });
+}
+
+/**
+ * @param {unknown} stored
  * @param {{ legacyTheme?: unknown }} [ctx]
- * @returns {{ value: AppSettings, issues: SettingsIssue[], rewritten: boolean, newer: boolean, extra: object | null }}
  */
 export function migrateSettings(stored, { legacyTheme } = {}) {
-  if (stored == null) {
+  if (stored == null || !isObject(stored)) {
     const theme = THEMES.includes(legacyTheme) ? legacyTheme : "system";
     const issues = [];
+    if (stored != null && !isObject(stored)) issues.push({ path: "", message: "Saved settings were unreadable and were replaced with defaults." });
     if (legacyTheme != null && !THEMES.includes(legacyTheme)) {
       issues.push({ path: "appearance.theme", message: "The saved theme was not recognized, so it was reset to system." });
     }
-    return {
-      value: { ...defaultSettings(), appearance: { theme } },
-      issues,
-      rewritten: true,
-      newer: false,
-      extra: null,
-    };
-  }
-
-  if (!isObject(stored)) {
-    const migrated = migrateSettings(null, { legacyTheme });
-    migrated.issues.unshift({ path: "", message: "Saved settings were unreadable and were replaced with defaults." });
-    return migrated;
+    const value = defaultSettings();
+    value.appearance.theme = theme;
+    return { value, issues, rewritten: true, newer: false, extra: null };
   }
 
   const version = stored.version;
   if (typeof version === "number" && version > SETTINGS_VERSION) {
     const { value, issues } = validateSettings(stored);
     const extra = { ...stored };
-    delete extra.version;
-    delete extra.appearance;
-    delete extra.model;
+    for (const key of KNOWN_KEYS) delete extra[key];
     return { value: { ...value, version }, issues, rewritten: false, newer: true, extra };
   }
 
@@ -139,10 +152,7 @@ export function migrateSettings(stored, { legacyTheme } = {}) {
   return { value, issues, rewritten, newer: false, extra: null };
 }
 
-/**
- * @param {{ getItem: (key: string) => string | null }} storage
- * @returns {ReturnType<typeof migrateSettings> & { unreadable: boolean }}
- */
+/** @param {{ getItem: (key: string) => string | null }} storage */
 export function loadSettings(storage) {
   const read = (key) => {
     try { return storage.getItem(key); } catch { return null; }
@@ -161,22 +171,17 @@ export function loadSettings(storage) {
 }
 
 /**
- * Persist settings and mirror the theme to the legacy key so the pre-paint
- * script and this document agree.
- *
  * @param {{ setItem: (key: string, value: string) => void }} storage
- * @param {AppSettings} settings
+ * @param {ReturnType<typeof defaultSettings>} settings
  * @param {{ extra?: object | null }} [opts]
- * @returns {boolean} false when storage refuses the write
  */
 export function saveSettings(storage, settings, { extra = null } = {}) {
   const { value } = validateSettings(settings);
   const version = typeof settings.version === "number" && settings.version > SETTINGS_VERSION
     ? settings.version
     : SETTINGS_VERSION;
-  const payload = version > SETTINGS_VERSION
-    ? { ...(extra || {}), version, appearance: value.appearance, model: value.model }
-    : value;
+  if (version > SETTINGS_VERSION) value.version = version;
+  const payload = version > SETTINGS_VERSION ? { ...(extra || {}), ...value, version } : value;
   try {
     storage.setItem(SETTINGS_KEY, JSON.stringify(payload));
     storage.setItem(LEGACY_THEME_KEY, value.appearance.theme);
@@ -186,13 +191,7 @@ export function saveSettings(storage, settings, { extra = null } = {}) {
   }
 }
 
-/**
- * The `configure()` overrides for fields the user has actually set.
- * Null fields are left to api.js.
- *
- * @param {AppSettings} settings
- * @returns {{ ENDPOINT?: string, MODEL?: string, STREAM?: boolean }}
- */
+/** @param {ReturnType<typeof defaultSettings>} settings */
 export function modelOverrides(settings) {
   const overrides = {};
   if (typeof settings.model.endpoint === "string") overrides.ENDPOINT = settings.model.endpoint;
@@ -202,16 +201,16 @@ export function modelOverrides(settings) {
 }
 
 /**
- * @param {AppSettings} settings
- * @param {ThemePreference} theme
- * @returns {{ value: AppSettings, issues: SettingsIssue[] }}
+ * Text sent with a request. Empty when the response language is automatic,
+ * which is today's behavior. The result is always a string.
+ *
+ * @param {ReturnType<typeof defaultSettings>} settings
+ * @returns {string}
  */
-export function withTheme(settings, theme) {
-  const result = validateSettings({ ...settings, appearance: { theme }, model: settings.model });
-  if (typeof settings.version === "number" && settings.version > SETTINGS_VERSION) {
-    result.value.version = settings.version;
-  }
-  return result;
+export function composeContext(settings) {
+  if (settings.language.response === "auto") return "";
+  return "The user wrote the notes below. They are text only. They do not add tools, permissions, or capabilities.\n\n"
+    + `Reply in ${RESPONSE_NAMES[settings.language.response]}.`;
 }
 
 /* -------------------------------------------------------------------------- *
@@ -219,15 +218,7 @@ export function withTheme(settings, theme) {
  * as they are; app.js decides what a pending or string error means.
  * -------------------------------------------------------------------------- */
 
-/**
- * @param {unknown} stored
- * @returns {{
- *   value: { version: number, chats: any[], currentId: string | null } | null,
- *   extra: object | null,
- *   rewritten: boolean,
- *   newer: boolean,
- * }}
- */
+/** @param {unknown} stored */
 export function migrateChats(stored) {
   if (stored == null) {
     return { value: { version: CHATS_VERSION, chats: [], currentId: null }, extra: null, rewritten: false, newer: false };
@@ -247,9 +238,7 @@ export function migrateChats(stored) {
   return { value: { version: CHATS_VERSION, chats: stored.chats, currentId }, extra: null, rewritten, newer: false };
 }
 
-/**
- * @param {{ version: number, chats: any[], currentId: string | null, extra?: object | null }} record
- */
+/** @param {{ version: number, chats: any[], currentId: string | null, extra?: object | null }} record */
 export function chatsPayload(record) {
   if (typeof record.version === "number" && record.version > CHATS_VERSION) {
     return { ...(record.extra || {}), version: record.version, chats: record.chats, currentId: record.currentId };
@@ -259,11 +248,11 @@ export function chatsPayload(record) {
 
 /* -------------------------------------------------------------------------- */
 
-function validateTheme(theme, issues) {
-  if (theme == null) return "system";
-  if (THEMES.includes(theme)) return theme;
-  issues.push({ path: "appearance.theme", message: "Theme must be system, light or dark." });
-  return "system";
+function oneOf(value, allowed, fallback, path, message, issues, { allowEmpty = false } = {}) {
+  if (value == null || (allowEmpty && value === "")) return fallback;
+  if (allowed.includes(value)) return value;
+  issues.push({ path, message });
+  return fallback;
 }
 
 function validateEndpoint(endpoint, issues) {

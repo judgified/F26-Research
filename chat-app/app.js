@@ -23,8 +23,11 @@
  */
 import { sendToModel, CONFIG, configure } from "./api.js";
 import {
-  CHATS_KEY, loadSettings, saveSettings, withTheme, modelOverrides, migrateChats, chatsPayload,
+  CHATS_KEY, loadSettings, saveSettings, updateSettings, modelOverrides, migrateChats, chatsPayload,
+  composeContext,
 } from "./settings.js";
+import { t, loadLocale, applyTranslations } from "./i18n.js";
+import { createSpeechInput } from "./speech.js";
 
 // Must match the max-width in the @media rule in styles.css.
 const NARROW_QUERY = window.matchMedia("(max-width: 768px)");
@@ -79,6 +82,8 @@ const els = {
   stop: $("stop"),
   attach: $("attach"),
   fileInput: $("file-input"),
+  mic: $("mic"),
+  contextNote: $("context-note"),
   jump: $("jump-latest"),
   openSettings: $("open-settings"),
   settings: $("settings-dialog"),
@@ -111,6 +116,14 @@ const state = {
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const currentChat = () => state.chats.find((c) => c.id === state.currentId);
 const modelName = () => (CONFIG.MOCK ? "mock-model" : CONFIG.MODEL);
+const prefersReducedMotion = () =>
+  state.settings?.appearance.motion === "reduce" || REDUCED_MOTION.matches;
+const localeTag = () => {
+  const value = state.settings?.language.locale;
+  return !value || value === "system" ? undefined : value;
+};
+const formatNumber = (value) => Number(value).toLocaleString(localeTag());
+const formatTime = (value) => new Date(value).toLocaleString(localeTag());
 
 /* --------------------------------------------------------------------------
  * Persistence (localStorage)
@@ -250,6 +263,8 @@ function send(text) {
 /** Stream a new assistant reply under userNode (a new sibling if one exists). */
 async function generate(chat, userNode, { origin = null } = {}) {
   const history = toMessages(pathTo(chat, userNode));
+  const note = contextFor(chat);
+  const messages = note ? [{ role: "system", content: note }, ...history] : history;
   const reply = addNode(chat, userNode.id, "assistant", "");
   reply.pending = true;
   reply.model = modelName();
@@ -271,7 +286,7 @@ async function generate(chat, userNode, { origin = null } = {}) {
     if (!navigator.onLine) {
       throw Object.assign(new Error("The browser is offline."), { code: "network", offline: true });
     }
-    const result = await sendToModel(history, {
+    const result = await sendToModel(messages, {
       signal: controller.signal,
       onStatus: (status) => setStreamStatus(status),
       onToken: (_token, full) => {
@@ -619,7 +634,7 @@ function statusView(status, phraseIndex = 0) {
 
 function phraseElement(status, index) {
   const phrases = STATUS[status].phrases;
-  const text = REDUCED_MOTION.matches ? phrases[0] : phrases[index % phrases.length];
+  const text = prefersReducedMotion() ? phrases[0] : phrases[index % phrases.length];
   return el("span", "status__phrase", `${text}…`);
 }
 
@@ -636,7 +651,7 @@ let phraseTimer = null;
 function startPhraseTimer() {
   stopPhraseTimer();
   phraseTimer = setInterval(() => {
-    if (!state.stream || REDUCED_MOTION.matches) return;
+    if (!state.stream || prefersReducedMotion()) return;
     state.stream.phrase++;
     const phrase = els.messagesInner.querySelector(`[data-node-id="${state.stream.nodeId}"] .status__phrase`);
     phrase?.replaceWith(phraseElement(state.stream.status, state.stream.phrase));
@@ -857,7 +872,7 @@ function messageView(chat, node, isLast) {
   const actions = el("div", "message-actions");
   if (chat.nodes[node.parentId].children.length > 1) actions.append(switcher(chat, node, busy));
   if (node.role === "user") {
-    actions.append(actionButton("edit", "Edit message", () => startEdit(node.id), { disabled: busy }));
+    actions.append(actionButton("edit", t("editMessage"), () => startEdit(node.id), { disabled: busy }));
     if (node.edited) actions.append(badge("Edited"));
   } else {
     if (node.content) actions.append(copyButton(() => node.content, "Copy response"));
@@ -896,9 +911,9 @@ function errorCard(chat, node) {
 
   let retryButton = null;
   const actions = [];
-  if (info.actions.includes("retry")) actions.push({ label: "Retry", primary: true, disabled: busy, onClick: () => retry(chat, node), ref: (b) => { retryButton = b; } });
-  if (info.actions.includes("edit")) actions.push({ label: "Edit message", primary: !info.actions.includes("retry"), disabled: busy, onClick: () => startEdit(user.id) });
-  if (info.actions.includes("dismiss")) actions.push({ label: "Dismiss", disabled: busy, onClick: () => dismissError(chat, node) });
+  if (info.actions.includes("retry")) actions.push({ label: t("retry"), primary: true, disabled: busy, onClick: () => retry(chat, node), ref: (b) => { retryButton = b; } });
+  if (info.actions.includes("edit")) actions.push({ label: t("editMessage"), primary: !info.actions.includes("retry"), disabled: busy, onClick: () => startEdit(user.id) });
+  if (info.actions.includes("dismiss")) actions.push({ label: t("dismiss"), disabled: busy, onClick: () => dismissError(chat, node) });
 
   const card = noticeView({ kind: "error", tag: "Error", title: info.title, text, details, actions });
 
@@ -930,7 +945,7 @@ function interruptedCard(chat, node) {
     text: "The page was closed or refreshed before the reply finished, so only part of it was saved. " +
       "The same reply can't be resumed where it stopped; Retry asks again and keeps this partial reply as an earlier version.",
     actions: [
-      { label: "Retry", primary: true, disabled: Boolean(state.stream), onClick: () => retry(chat, node) },
+      { label: t("retry"), primary: true, disabled: Boolean(state.stream), onClick: () => retry(chat, node) },
       { label: "Keep as is", onClick: () => dismissInterrupted(chat, node) },
     ],
   });
@@ -982,6 +997,7 @@ function renderMessages({ scroll = "bottom" } = {}) {
   else els.messages.scrollTop = top;
   lastScrollTop = els.messages.scrollTop;
   updateJump();
+  if (state.settings) updateContextNote();
 }
 
 /** Update only the streaming message, at most once per frame. */
@@ -1058,8 +1074,8 @@ function renderChatList() {
   els.list.replaceChildren(...visible.map(chatListItem));
   els.listEmpty.hidden = visible.length > 0;
   els.listEmpty.textContent = state.chats.length === 0
-    ? "No chats yet. Your conversations will appear here."
-    : `No chats match "${els.search.value.trim()}".`;
+    ? t("noChats")
+    : t("noMatch", { query: els.search.value.trim() });
   els.title.textContent = currentChat()?.title ?? NEW_CHAT_TITLE;
 
   const input = els.list.querySelector(".chat-item__rename");
@@ -1101,7 +1117,7 @@ function chatListItem(chat) {
 
   const select = el("button", "chat-list__item", chat.title);
   select.type = "button";
-  select.title = chat.title;
+  select.title = `${chat.title} — ${formatTime(chat.updatedAt)}`;
   if (chat.id === state.currentId) select.setAttribute("aria-current", "page");
   select.addEventListener("click", () => selectChat(chat.id));
 
@@ -1211,8 +1227,8 @@ function showTooLongNotice(length) {
     kind: "error",
     tag: "Error",
     title: "Your message is too long",
-    text: `It has ${length.toLocaleString()} characters; the limit is ${MAX_INPUT_CHARS.toLocaleString()}. Shorten it or split it into several messages. Nothing has been sent.`,
-    actions: [{ label: "Edit message", primary: true, onClick: () => els.prompt.focus() }],
+    text: `It has ${formatNumber(length)} characters; the limit is ${formatNumber(MAX_INPUT_CHARS)}. Shorten it or split it into several messages. Nothing has been sent.`,
+    actions: [{ label: t("editMessage"), primary: true, onClick: () => els.prompt.focus() }],
   });
 }
 
@@ -1284,7 +1300,7 @@ async function addFiles(fileList) {
       tag: "Error",
       title: unsupported.length ? "File type not supported" : "File too large",
       text: `${lines.join(" ")} You can add text and code files, such as .txt, .md, .csv, .json or source code.`,
-      actions: [{ label: "Dismiss", onClick: () => { clearNotice(); els.prompt.focus(); } }],
+      actions: [{ label: t("dismiss"), onClick: () => { clearNotice(); els.prompt.focus(); } }],
     });
   } else if (noticeKind === "file") {
     clearNotice();
@@ -1342,7 +1358,8 @@ function renderModelInfo() {
   $("settings-model-name").textContent = modelName();
   $("settings-model-mode").textContent = mode;
   $("settings-provider").textContent = providerName();
-  $("settings-provider-inline").textContent = providerName();
+  const inline = $("settings-provider-inline");
+  if (inline) inline.textContent = providerName();
 }
 
 function themePreference() {
@@ -1351,26 +1368,107 @@ function themePreference() {
 
 function applyTheme() {
   const pref = themePreference();
+  const root = document.documentElement;
   const dark = pref === "dark" || (pref === "system" && DARK_QUERY.matches);
-  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  root.dataset.theme = dark ? "dark" : "light";
+  const appearance = state.settings?.appearance;
+  if (appearance?.textSize && appearance.textSize !== "default") root.dataset.textSize = appearance.textSize;
+  else delete root.dataset.textSize;
+  if (appearance?.font && appearance.font !== "system") root.dataset.font = appearance.font;
+  else delete root.dataset.font;
+  if (appearance?.motion === "reduce") root.dataset.motion = "reduce";
+  else delete root.dataset.motion;
+  const lang = state.settings?.language.interface || "en";
+  root.lang = lang;
+  root.dir = lang === "ar" ? "rtl" : "ltr";
   for (const radio of document.querySelectorAll('input[name="theme"]')) radio.checked = radio.value === pref;
+}
+
+function contextFor() {
+  return composeContext(state.settings);
+}
+
+function updateContextNote() {
+  const note = contextFor();
+  els.contextNote.hidden = !note;
+  els.contextNote.textContent = note ? `${t("contextLabel")}: ${note}` : "";
+}
+
+function commitSettings(patch) {
+  const next = updateSettings(state.settings, patch);
+  state.settings = next.value;
+  saveSettings(localStorage, state.settings, { extra: state.settingsExtra });
+  const overrides = modelOverrides(state.settings);
+  if (Object.keys(overrides).length) configure(overrides);
+  applyTheme();
+  renderModelInfo();
+  renderChatList();
+  renderMessages({ scroll: "keep" });
+  return next;
+}
+
+function fillSettingsForm() {
+  const settings = state.settings;
+  $("text-size").value = settings.appearance.textSize;
+  $("font-choice").value = settings.appearance.font;
+  $("motion-choice").value = settings.appearance.motion;
+  $("lang-interface").value = settings.language.interface;
+  $("lang-response").value = settings.language.response;
+  $("lang-spoken").value = settings.language.spoken;
+  $("lang-locale").value = settings.language.locale;
+}
+
+function bindSettingsForm() {
+  $("text-size").addEventListener("change", () => commitSettings({ appearance: { textSize: $("text-size").value } }));
+  $("font-choice").addEventListener("change", () => commitSettings({ appearance: { font: $("font-choice").value } }));
+  $("motion-choice").addEventListener("change", () => commitSettings({ appearance: { motion: $("motion-choice").value } }));
+  $("lang-interface").addEventListener("change", async () => {
+    commitSettings({ language: { interface: $("lang-interface").value } });
+    await loadLocale(state.settings.language.interface);
+    refreshLanguage();
+  });
+  $("lang-response").addEventListener("change", () => commitSettings({ language: { response: $("lang-response").value } }));
+  $("lang-spoken").addEventListener("change", () => commitSettings({ language: { spoken: $("lang-spoken").value } }));
+  $("lang-locale").addEventListener("change", () => { commitSettings({ language: { locale: $("lang-locale").value } }); renderChatList(); });
+}
+
+function refreshLanguage() {
+  applyTranslations(document);
+  renderModelInfo();
+  renderChatList();
+  renderMessages({ scroll: "keep" });
+  updateContextNote();
 }
 
 DARK_QUERY.addEventListener("change", applyTheme);
 
 for (const radio of document.querySelectorAll('input[name="theme"]')) {
   radio.addEventListener("change", () => {
-    const next = withTheme(state.settings, radio.value);
-    if (next.issues.length) return;
-    state.settings = next.value;
-    saveSettings(localStorage, state.settings, { extra: state.settingsExtra });
-    applyTheme();
+    if (!radio.checked) return;
+    commitSettings({ appearance: { theme: radio.value } });
   });
 }
+
+const speech = createSpeechInput(window.SpeechRecognition || window.webkitSpeechRecognition);
+if (!speech.supported) {
+  els.mic.disabled = true;
+  els.mic.title = t("micUnsupported");
+}
+els.mic.addEventListener("click", () => {
+  if (!speech.supported) return;
+  if (speech.listening) { speech.stop(); return; }
+  speech.start(state.settings.language.spoken, {
+    onText: (text) => setDraft(els.prompt.value ? `${els.prompt.value.trim()} ${text}` : text),
+    onEnd: () => els.mic.removeAttribute("aria-pressed"),
+    onError: () => els.mic.removeAttribute("aria-pressed"),
+  });
+  els.mic.setAttribute("aria-pressed", "true");
+});
 
 els.openSettings.addEventListener("click", () => {
   renderModelInfo();
   applyTheme();
+  fillSettingsForm();
   if (NARROW_QUERY.matches) setSidebar(false);
   els.settings.showModal();
 });
@@ -1396,10 +1494,13 @@ function bootSettings() {
 bootSettings();
 applyTheme();
 load();
+bindSettingsForm();
 renderModelInfo();
 updateOnline();
 setSidebar(!NARROW_QUERY.matches);
 try { setDraft(localStorage.getItem(DRAFT_KEY) || ""); } catch { /* no saved draft */ }
 renderChatList();
 renderMessages({ scroll: "bottom" });
+updateContextNote();
 updateComposer();
+loadLocale(state.settings.language.interface).then((ok) => { if (ok) refreshLanguage(); });
