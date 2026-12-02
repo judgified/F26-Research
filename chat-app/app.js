@@ -84,6 +84,8 @@ const els = {
   fileInput: $("file-input"),
   mic: $("mic"),
   contextNote: $("context-note"),
+  projectSelect: $("chat-project"),
+  privateChat: $("private-chat"),
   jump: $("jump-latest"),
   openSettings: $("open-settings"),
   settings: $("settings-dialog"),
@@ -873,6 +875,13 @@ function messageView(chat, node, isLast) {
   if (chat.nodes[node.parentId].children.length > 1) actions.append(switcher(chat, node, busy));
   if (node.role === "user") {
     actions.append(actionButton("edit", t("editMessage"), () => startEdit(node.id), { disabled: busy }));
+    if (node.role === "user" && !chat.private) {
+      const remember = el("button", "button button--ghost button--small", t("remember"));
+      remember.type = "button";
+      remember.disabled = busy || state.settings.memory.mode !== "on";
+      remember.addEventListener("click", () => rememberText(node.content));
+      actions.append(remember);
+    }
     if (node.edited) actions.append(badge("Edited"));
   } else {
     if (node.content) actions.append(copyButton(() => node.content, "Copy response"));
@@ -997,7 +1006,10 @@ function renderMessages({ scroll = "bottom" } = {}) {
   else els.messages.scrollTop = top;
   lastScrollTop = els.messages.scrollTop;
   updateJump();
-  if (state.settings) updateContextNote();
+  if (state.settings) {
+    renderProjectSelect();
+    updateContextNote();
+  }
 }
 
 /** Update only the streaming message, at most once per frame. */
@@ -1126,6 +1138,7 @@ function chatListItem(chat) {
     actionButton("edit", `Rename chat: ${chat.title}`, () => { state.renamingId = chat.id; renderChatList(); }),
     actionButton("delete", `Delete chat: ${chat.title}`, () => deleteChat(chat), { danger: true }),
   );
+  if (chat.private) row.append(badge(t("privateBadge"), "warning"));
   row.append(select, actions);
   return li;
 }
@@ -1384,14 +1397,27 @@ function applyTheme() {
   for (const radio of document.querySelectorAll('input[name="theme"]')) radio.checked = radio.value === pref;
 }
 
-function contextFor() {
-  return composeContext(state.settings);
+function projectFor(chat) {
+  if (!chat?.projectId) return null;
+  return state.settings.projects.find((project) => project.id === chat.projectId) || null;
+}
+
+function contextFor(chat) {
+  return composeContext(state.settings, { project: projectFor(chat) });
 }
 
 function updateContextNote() {
-  const note = contextFor();
+  const note = currentChat() ? contextFor(currentChat()) : composeContext(state.settings, { project: null });
   els.contextNote.hidden = !note;
   els.contextNote.textContent = note ? `${t("contextLabel")}: ${note}` : "";
+}
+
+function rememberText(text) {
+  const clean = text.trim();
+  if (!clean || state.settings.memory.mode !== "on" || currentChat()?.private) return;
+  const entries = [...state.settings.memory.entries, { id: uid(), text: clean.slice(0, 4000) }];
+  commitSettings({ memory: { entries } });
+  renderMemoryList();
 }
 
 function commitSettings(patch) {
@@ -1407,15 +1433,119 @@ function commitSettings(patch) {
   return next;
 }
 
+function renderProjectSelect() {
+  const chat = currentChat();
+  const select = els.projectSelect;
+  const none = el("option", "", t("projectNone"));
+  none.value = "";
+  const options = state.settings.projects.map((project) => {
+    const option = el("option", "", project.name);
+    option.value = project.id;
+    return option;
+  });
+  select.replaceChildren(none, ...options);
+  select.value = chat?.projectId && state.settings.projects.some((project) => project.id === chat.projectId) ? chat.projectId : "";
+  select.disabled = !chat;
+}
+
+function renderSettingLists() {
+  renderStyleList();
+  renderProjectList();
+  renderMemoryList();
+}
+
+function renderStyleList() {
+  const list = $("style-list");
+  list.replaceChildren(...state.settings.profile.styles.map((style) => {
+    const item = el("li");
+    const use = el("button", "button button--small button--secondary", style.id === state.settings.profile.activeStyleId ? t("styleOn") : t("useStyle"));
+    use.type = "button";
+    use.addEventListener("click", () => {
+      commitSettings({ profile: { activeStyleId: style.id === state.settings.profile.activeStyleId ? null : style.id } });
+      renderStyleList();
+    });
+    const remove = el("button", "button button--small button--ghost", t("delete"));
+    remove.type = "button";
+    remove.addEventListener("click", () => {
+      const styles = state.settings.profile.styles.filter((item) => item.id !== style.id);
+      const activeStyleId = state.settings.profile.activeStyleId === style.id ? null : state.settings.profile.activeStyleId;
+      commitSettings({ profile: { styles, activeStyleId } });
+      renderStyleList();
+    });
+    item.append(el("span", "", style.name), use, remove);
+    return item;
+  }));
+}
+
+function renderProjectList() {
+  const list = $("project-list");
+  list.replaceChildren(...state.settings.projects.map((project) => {
+    const item = el("li");
+    const file = el("input");
+    file.type = "file";
+    file.accept = ".txt,.md,.json,.csv";
+    file.title = t("addProjectFile");
+    file.addEventListener("change", async () => {
+      const chosen = file.files?.[0];
+      file.value = "";
+      if (!chosen || chosen.size > MAX_FILE_BYTES || !isTextFile(chosen)) return;
+      const text = await chosen.text();
+      const projects = state.settings.projects.map((item) => item.id === project.id
+        ? { ...item, files: [...item.files, { name: chosen.name, text }] }
+        : item);
+      commitSettings({ projects });
+      renderProjectList();
+    });
+    const remove = el("button", "button button--small button--ghost", t("delete"));
+    remove.type = "button";
+    remove.addEventListener("click", () => {
+      commitSettings({ projects: state.settings.projects.filter((item) => item.id !== project.id) });
+      for (const chat of state.chats) if (chat.projectId === project.id) chat.projectId = null;
+      save();
+      renderProjectList();
+      renderProjectSelect();
+    });
+    item.append(el("span", "", `${project.name} (${project.files.length})`), file, remove);
+    return item;
+  }));
+}
+
+function renderMemoryList() {
+  const list = $("memory-list");
+  list.replaceChildren(...state.settings.memory.entries.map((entry) => {
+    const item = el("li");
+    const input = el("input", "input");
+    input.value = entry.text;
+    input.addEventListener("change", () => {
+      const entries = state.settings.memory.entries.map((item) => item.id === entry.id ? { ...item, text: input.value } : item);
+      commitSettings({ memory: { entries } });
+    });
+    const remove = el("button", "button button--small button--ghost", t("delete"));
+    remove.type = "button";
+    remove.addEventListener("click", () => {
+      commitSettings({ memory: { entries: state.settings.memory.entries.filter((item) => item.id !== entry.id) } });
+      renderMemoryList();
+    });
+    item.append(input, remove);
+    return item;
+  }));
+}
+
 function fillSettingsForm() {
   const settings = state.settings;
   $("text-size").value = settings.appearance.textSize;
   $("font-choice").value = settings.appearance.font;
   $("motion-choice").value = settings.appearance.motion;
+  $("profile-name").value = settings.profile.displayName;
+  $("profile-call").value = settings.profile.callName;
+  $("profile-role").value = settings.profile.role;
+  $("profile-instructions").value = settings.profile.instructions;
+  for (const radio of document.querySelectorAll('input[name="memory"]')) radio.checked = radio.value === settings.memory.mode;
   $("lang-interface").value = settings.language.interface;
   $("lang-response").value = settings.language.response;
   $("lang-spoken").value = settings.language.spoken;
   $("lang-locale").value = settings.language.locale;
+  renderSettingLists();
 }
 
 function bindSettingsForm() {
@@ -1430,6 +1560,45 @@ function bindSettingsForm() {
   $("lang-response").addEventListener("change", () => commitSettings({ language: { response: $("lang-response").value } }));
   $("lang-spoken").addEventListener("change", () => commitSettings({ language: { spoken: $("lang-spoken").value } }));
   $("lang-locale").addEventListener("change", () => { commitSettings({ language: { locale: $("lang-locale").value } }); renderChatList(); });
+  for (const id of ["profile-name", "profile-call", "profile-role", "profile-instructions"]) {
+    $(id).addEventListener("change", () => commitSettings({
+      profile: {
+        displayName: $("profile-name").value,
+        callName: $("profile-call").value,
+        role: $("profile-role").value,
+        instructions: $("profile-instructions").value,
+      },
+    }));
+  }
+  $("style-add").addEventListener("click", () => {
+    const name = $("style-name").value.trim();
+    const text = $("style-text").value.trim();
+    if (!name || !text) return;
+    commitSettings({ profile: { styles: [...state.settings.profile.styles, { id: uid(), name, text }] } });
+    $("style-name").value = "";
+    $("style-text").value = "";
+    renderStyleList();
+  });
+  $("project-add").addEventListener("click", () => {
+    const name = $("project-name").value.trim();
+    if (!name) return;
+    commitSettings({ projects: [...state.settings.projects, { id: uid(), name, instructions: $("project-instructions").value.trim(), files: [] }] });
+    $("project-name").value = "";
+    $("project-instructions").value = "";
+    renderProjectList();
+  });
+  for (const radio of document.querySelectorAll('input[name="memory"]')) {
+    radio.addEventListener("change", () => {
+      if (radio.checked) commitSettings({ memory: { mode: radio.value } });
+    });
+  }
+  $("memory-add").addEventListener("click", () => {
+    const text = $("memory-text").value.trim();
+    if (!text) return;
+    commitSettings({ memory: { entries: [...state.settings.memory.entries, { id: uid(), text }] } });
+    $("memory-text").value = "";
+    renderMemoryList();
+  });
 }
 
 function refreshLanguage() {
@@ -1437,7 +1606,9 @@ function refreshLanguage() {
   renderModelInfo();
   renderChatList();
   renderMessages({ scroll: "keep" });
+  renderProjectSelect();
   updateContextNote();
+  if (els.settings.open) renderSettingLists();
 }
 
 DARK_QUERY.addEventListener("change", applyTheme);
@@ -1448,6 +1619,29 @@ for (const radio of document.querySelectorAll('input[name="theme"]')) {
     commitSettings({ appearance: { theme: radio.value } });
   });
 }
+
+els.projectSelect.addEventListener("change", () => {
+  const chat = currentChat();
+  if (!chat) return;
+  chat.projectId = els.projectSelect.value || null;
+  if (!chat.private) save();
+  updateContextNote();
+});
+
+els.privateChat.addEventListener("click", () => {
+  const chat = createChat();
+  chat.private = true;
+  chat.title = t("privateChat");
+  state.currentId = chat.id;
+  state.editingId = null;
+  save();
+  renderChatList();
+  renderMessages({ scroll: "bottom" });
+  renderProjectSelect();
+  updateContextNote();
+  if (NARROW_QUERY.matches) setSidebar(false);
+  els.prompt.focus();
+});
 
 const speech = createSpeechInput(window.SpeechRecognition || window.webkitSpeechRecognition);
 if (!speech.supported) {
@@ -1501,6 +1695,7 @@ setSidebar(!NARROW_QUERY.matches);
 try { setDraft(localStorage.getItem(DRAFT_KEY) || ""); } catch { /* no saved draft */ }
 renderChatList();
 renderMessages({ scroll: "bottom" });
+renderProjectSelect();
 updateContextNote();
 updateComposer();
 loadLocale(state.settings.language.interface).then((ok) => { if (ok) refreshLanguage(); });

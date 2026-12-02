@@ -60,6 +60,9 @@
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
         <span data-i18n="newChat">New chat</span>
       </button>
+      <button type="button" class="button button--ghost sidebar__new" id="private-chat">
+        <span data-i18n="privateChat">Private chat</span>
+      </button>
       <div class="sidebar__search">
         <label class="visually-hidden" for="chat-search">Search chats</label>
         <input type="search" class="input" id="chat-search" placeholder="Search chats" data-i18n-placeholder="search" autocomplete="off">
@@ -88,6 +91,8 @@
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
         </button>
         <h1 class="topbar__title" id="chat-title">New chat</h1>
+        <label class="visually-hidden" for="chat-project" data-i18n="projects">Projects</label>
+        <select class="input project-select" id="chat-project"></select>
         <p class="model-info" id="model-info">
           <span class="visually-hidden">Model: </span>
           <span class="model-info__name" id="model-name"></span>
@@ -184,6 +189,48 @@
           <option value="reduce" data-i18n="motionReduce">Reduce motion</option>
         </select>
       </label>
+    </section>
+
+    <section class="dialog__section" aria-labelledby="settings-profile">
+      <h3 id="settings-profile" data-i18n="profile">Profile</h3>
+      <label class="field"><span data-i18n="displayName">Your name</span><input class="input" id="profile-name" autocomplete="name"></label>
+      <label class="field"><span data-i18n="callName">What to call you</span><input class="input" id="profile-call"></label>
+      <label class="field"><span data-i18n="role">Work or role</span><input class="input" id="profile-role"></label>
+      <label class="field"><span data-i18n="instructions">Custom instructions</span><textarea class="input" id="profile-instructions" rows="3"></textarea></label>
+      <p class="field-hint" data-i18n="instructionsHint">Sent as text you wrote. This cannot turn on tools or permissions.</p>
+      <h4 data-i18n="styles">Response styles</h4>
+      <div class="inline-add">
+        <input class="input" id="style-name" data-i18n-placeholder="styleName" placeholder="Style name">
+        <input class="input" id="style-text" data-i18n-placeholder="styleText" placeholder="How replies should sound">
+        <button type="button" class="button button--secondary button--small" id="style-add" data-i18n="addStyle">Add style</button>
+      </div>
+      <ul class="setting-list" id="style-list"></ul>
+    </section>
+
+    <section class="dialog__section" aria-labelledby="settings-projects">
+      <h3 id="settings-projects" data-i18n="projects">Projects</h3>
+      <div class="inline-add">
+        <input class="input" id="project-name" data-i18n-placeholder="projectName" placeholder="Project name">
+        <input class="input" id="project-instructions" data-i18n-placeholder="projectInstructions" placeholder="Project instructions">
+        <button type="button" class="button button--secondary button--small" id="project-add" data-i18n="addProject">Add project</button>
+      </div>
+      <ul class="setting-list" id="project-list"></ul>
+    </section>
+
+    <section class="dialog__section" aria-labelledby="settings-memory">
+      <h3 id="settings-memory" data-i18n="memory">Memory</h3>
+      <fieldset class="segmented" id="memory-mode">
+        <legend class="visually-hidden" data-i18n="memory">Memory</legend>
+        <label><input type="radio" name="memory" value="off"> <span data-i18n="memoryOff">Off</span></label>
+        <label><input type="radio" name="memory" value="paused"> <span data-i18n="memoryPaused">Paused</span></label>
+        <label><input type="radio" name="memory" value="on"> <span data-i18n="memoryOn">On</span></label>
+      </fieldset>
+      <p class="field-hint" data-i18n="memoryHint"></p>
+      <div class="inline-add">
+        <input class="input" id="memory-text" data-i18n-placeholder="memoryText" placeholder="Something to remember">
+        <button type="button" class="button button--secondary button--small" id="memory-add" data-i18n="addMemory">Add</button>
+      </div>
+      <ul class="setting-list" id="memory-list"></ul>
     </section>
 
     <section class="dialog__section" aria-labelledby="settings-language">

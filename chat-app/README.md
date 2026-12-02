@@ -28,7 +28,7 @@ Single-page AI chat app (HTML, CSS, vanilla JS, no build step). It is built sect
   - One design system of CSS variables (colors, spacing scale, type scale, radii, shadows) at the top of `styles.css`.
   - Light and dark themes follow the system setting by default and can be changed in Settings.
   - Replies render as markdown with syntax-highlighted code blocks. The libraries are markdown-it and highlight.js, loaded from jsDelivr with SRI hashes. If they fail to load, replies fall back to plain text.
-- **Settings:** `settings.js`. One document (`chat-app:settings`, version 2) for appearance and language. See below.
+- **Settings:** `settings.js`. One document (`chat-app:settings`, version 2) for appearance, language, profile, projects and memory. See below.
 - **Model integration:** `api.js`.
 
 ## Running it
@@ -51,12 +51,17 @@ The document is stored under `chat-app:settings`, version 2:
 {
   version: 2,
   appearance: { theme: "system", textSize: "default", font: "system", motion: "system" },
+  profile: { displayName: "", callName: "", role: "", instructions: "", activeStyleId: null, styles: [] },
+  projects: [],
+  memory: { mode: "off", entries: [] },
   language: { interface: "en", response: "auto", spoken: "en-US", locale: "system" },
   model: { endpoint: null, name: null, stream: null }
 }
 ```
 
-Defaults match the previous behavior: text size and font stay as they were, motion follows the operating system, and the response language stays automatic, so no extra text is sent. A `null` model field means "use the constant in `api.js`". A string or boolean replaces that constant at startup through `configure()`. The API key is not a setting. If a saved document contains one, it is dropped and never written back.
+Defaults match the previous behavior: text size and font stay as they were, motion follows the operating system, memory is off, and the response language stays automatic, so no extra text is sent. Profile instructions, a response style, a project's instructions and files, and memories (only while memory is On) are joined into one note and sent as a system message. The note starts with a line that these are text the user wrote and that they do not add tools or permissions. Nothing in that text can turn a feature on in the app. The composer shows the note that will be sent.
+
+A project chosen in the top bar applies only to that chat. Memory On is the only mode that sends memories. Paused keeps the list but does not send it. The Remember button on a message is disabled unless memory is On, and it does nothing in a private chat. A private chat is marked Private in the sidebar. It stays in the open tab and is left out of `localStorage`. Refreshing the page drops it. A `null` model field means "use the constant in `api.js`". A string or boolean replaces that constant at startup through `configure()`. The API key is not a setting. If a saved document contains one, it is dropped and never written back.
 
 Text size scales the root font size. The font choices are the system font, a serif, a monospace font, and OpenDyslexic. OpenDyslexic is loaded from jsDelivr (`fontsource/fonts/opendyslexic@5.2.5`, the SIL Open Font License 1.1). If that file does not load, the system font is used. Reduce motion turns off animations in the app as well as when the operating system asks for it.
 

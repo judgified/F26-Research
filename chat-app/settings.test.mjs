@@ -206,3 +206,40 @@ test("a chosen response language is one line of text", () => {
   assert.match(text, /text only/);
   assert.equal(composeContext(defaultSettings()), "");
 });
+
+test("instructions, styles, projects and memory are text and never a capability", () => {
+  const settings = updateSettings(defaultSettings(), {
+    profile: {
+      displayName: "Ada",
+      instructions: "Use short sentences.",
+      activeStyleId: "s1",
+      styles: [{ id: "s1", name: "Brief", text: "One paragraph." }],
+    },
+    projects: [{ id: "p1", name: "Notes", instructions: "Stay on topic.", files: [{ name: "a.txt", text: "hello" }] }],
+    memory: { mode: "on", entries: [{ id: "m1", text: "Likes tea." }] },
+    language: { response: "es" },
+  }).value;
+  const text = composeContext(settings, { project: settings.projects[0] });
+  assert.equal(typeof text, "string");
+  assert.match(text, /Use short sentences/);
+  assert.match(text, /One paragraph/);
+  assert.match(text, /Stay on topic/);
+  assert.match(text, /hello/);
+  assert.match(text, /Likes tea/);
+  assert.match(text, /Reply in Spanish/);
+  const paused = updateSettings(settings, { memory: { mode: "paused" } }).value;
+  assert.doesNotMatch(composeContext(paused), /Likes tea/);
+  const off = updateSettings(settings, { memory: { mode: "off" } }).value;
+  assert.doesNotMatch(composeContext(off), /Likes tea/);
+});
+
+test("private chats are left out of the saved store", () => {
+  const chats = [
+    { id: "keep", private: false, title: "Saved" },
+    { id: "temp", private: true, title: "Secret chat" },
+  ];
+  const payload = chatsPayload({ version: 1, chats, currentId: "temp" });
+  assert.deepEqual(payload.chats.map((chat) => chat.id), ["keep"]);
+  assert.equal(payload.currentId, null);
+  assert.equal(JSON.stringify(payload).includes("Secret chat"), false);
+});
