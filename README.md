@@ -1,3 +1,7 @@
+<div align="center">
+  <img src="chat-app/assets/anielle-ai-logo.png" alt="Anielle AI logo: a yellow triangle with an i cut out, and the words Anielle AI, on a cream background" width="200">
+</div>
+
 # F26-Research
 
 Research on the UI/UX of generative AI tools, and the design and build of **Anielle AI**, a chatbot whose interface is informed by that research.
