@@ -342,17 +342,43 @@ textarea::placeholder { color: var(--color-text-muted); }
 /* Empty states */
 .empty-state {
   display: grid;
-  justify-items: center;
+  justify-items: start;
   gap: var(--space-2);
-  margin: 18vh 0 0;
-  text-align: center;
-  color: var(--color-text-muted);
+  margin: var(--space-4) 0 0;
+  text-align: start;
+  color: var(--color-text);
 }
 
 .empty-state[hidden] { display: none; }
 .empty-state svg { width: 2rem; height: 2rem; opacity: 0.6; }
 .empty-state p { margin: 0; }
-.empty-state--compact { margin: var(--space-2) var(--space-3); justify-items: start; text-align: left; font-size: var(--text-sm); }
+.empty-state--compact { margin: var(--space-2) var(--space-3); justify-items: start; text-align: start; font-size: var(--text-sm); color: var(--color-text-muted); }
+
+/* Greeting and composer travel together. On an empty chat they sit in the middle. */
+.welcome-bar {
+  display: block;
+  flex-shrink: 0;
+  padding: 0 var(--space-4) var(--space-4);
+}
+.welcome-bar[hidden] { display: none; }
+.welcome {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  width: 100%;
+  max-width: var(--content-max-width);
+  margin: 0 auto;
+  min-width: 0;
+}
+.welcome-heading {
+  margin: 0;
+  min-width: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-tight);
+  text-align: start;
+}
 
 /* Banner under the top bar (offline) */
 .banner {
@@ -405,20 +431,66 @@ textarea::placeholder { color: var(--color-text-muted); }
   border-inline-end: 0;
 }
 
-.sidebar__header {
+.sidebar__brand {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: var(--space-2);
   min-height: var(--icon-button-size);
 }
 
-.sidebar__title {
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.brand__name {
+  font-size: var(--text-base);
   font-weight: var(--weight-bold);
-  padding-left: var(--space-2);
+  line-height: 1;
   white-space: nowrap;
 }
 
-.sidebar__new { width: 100%; }
+/* Both files are in the page. CSS picks one from data-theme, which the
+   pre-paint script sets, so a theme change does not wait on a new image. */
+.brand-logo,
+.welcome-logo { height: 24px; width: auto; display: none; flex-shrink: 0; }
+.brand-logo--light,
+.welcome-logo--light { display: block; }
+:root[data-theme="dark"] .brand-logo--light,
+:root[data-theme="dark"] .welcome-logo--light { display: none; }
+:root[data-theme="dark"] .brand-logo--dark,
+:root[data-theme="dark"] .welcome-logo--dark { display: block; }
+.welcome-logo { height: 22px; }
+
+.nav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nav-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font-size: var(--text-sm);
+  line-height: 1.3;
+  text-align: start;
+  cursor: pointer;
+}
+
+.nav-row:hover { background: var(--color-surface-hover); }
+.nav-row svg { width: 1.05rem; height: 1.05rem; }
+
+.sidebar__search[hidden] { display: none; }
 
 .sidebar__history {
   flex: 1;
@@ -506,6 +578,23 @@ textarea::placeholder { color: var(--color-text-muted); }
   min-width: 0;
   min-height: 0;
 }
+
+.stage {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Empty chat: the greeting and the composer are one group, near the middle.
+   safe center keeps the top reachable when the window is shorter than the group. */
+.main[data-home="true"] .stage {
+  justify-content: safe center;
+  overflow-y: auto;
+}
+.main[data-home="true"] .messages { display: none; }
 
 .topbar {
   display: flex;
@@ -1071,6 +1160,7 @@ textarea::placeholder { color: var(--color-text-muted); }
 
   .model-info { max-width: 45%; }
   .messages__inner { padding-inline: var(--space-3); }
+  .welcome-bar { padding-inline: var(--space-2); }
   .composer { padding-inline: var(--space-2); }
   .composer__hint { display: none; } /* touch keyboards have no Shift+Enter */
 }

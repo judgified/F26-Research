@@ -64,6 +64,9 @@ const els = {
   close: $("sidebar-close"),
   newChat: $("new-chat"),
   search: $("chat-search"),
+  searchWrap: $("chat-search-wrap"),
+  openSearch: $("open-search"),
+  openProjects: $("open-projects"),
   list: $("chat-list"),
   listEmpty: $("chat-list-empty"),
   title: $("chat-title"),
@@ -73,6 +76,7 @@ const els = {
   messages: $("messages"),
   messagesInner: $("messages-inner"),
   messagesEmpty: $("messages-empty"),
+  welcomeHeading: $("welcome-heading"),
   srStatus: $("sr-status"),
   composer: $("composer"),
   composerInner: document.querySelector(".composer__inner"),
@@ -1004,8 +1008,10 @@ function renderMessages({ scroll = "bottom" } = {}) {
   const path = chat ? activePath(chat) : [];
   const top = els.messages.scrollTop;
   const items = path.map((node, i) => messageView(chat, node, i === path.length - 1));
-  els.messagesEmpty.hidden = items.length > 0;
-  els.messagesInner.replaceChildren(els.messagesEmpty, ...items);
+  const home = items.length === 0;
+  els.main.dataset.home = home ? "true" : "false";
+  els.messagesEmpty.hidden = !home;
+  els.messagesInner.replaceChildren(...items);
   if (scroll === "bottom") scrollToBottom(true);
   else els.messages.scrollTop = top;
   lastScrollTop = els.messages.scrollTop;
@@ -1149,9 +1155,33 @@ function chatListItem(chat) {
 
 els.search.addEventListener("input", renderChatList);
 
+const WELCOME_KEYS = ["welcome1", "welcome2", "welcome3"];
+const WELCOME_EN = {
+  welcome1: "What can we get done today?",
+  welcome2: "Im ready when you are.",
+  welcome3: "Hit me with your best problem",
+};
+let lastWelcomeKey = null;
+
+function paintWelcome() {
+  const key = els.welcomeHeading?.dataset.welcomeKey;
+  if (!key) return;
+  const translated = t(key);
+  els.welcomeHeading.textContent = translated === key ? WELCOME_EN[key] : translated;
+}
+
+function pickWelcome() {
+  const pool = WELCOME_KEYS.filter((key) => key !== lastWelcomeKey);
+  const key = pool[Math.floor(Math.random() * pool.length)];
+  lastWelcomeKey = key;
+  els.welcomeHeading.dataset.welcomeKey = key;
+  paintWelcome();
+}
+
 els.newChat.addEventListener("click", () => {
   state.currentId = null;
   state.editingId = null;
+  pickWelcome();
   save();
   renderChatList();
   renderMessages({ scroll: "bottom" });
@@ -1697,6 +1727,7 @@ function bindSettingsForm() {
 
 function refreshLanguage() {
   applyTranslations(document);
+  paintWelcome();
   renderModelInfo();
   renderChatList();
   renderMessages({ scroll: "keep" });
@@ -1726,6 +1757,7 @@ els.privateChat.addEventListener("click", () => {
   const chat = createChat();
   chat.private = true;
   chat.title = t("privateChat");
+  pickWelcome();
   state.currentId = chat.id;
   state.editingId = null;
   save();
@@ -1753,17 +1785,50 @@ els.mic.addEventListener("click", () => {
   els.mic.setAttribute("aria-pressed", "true");
 });
 
-els.openSettings.addEventListener("click", () => {
+let settingsReturn = els.openSettings;
+
+function openSettings({ section, returnFocus } = {}) {
+  settingsReturn = returnFocus || els.openSettings;
   renderModelInfo();
   applyTheme();
   fillSettingsForm();
   if (NARROW_QUERY.matches) setSidebar(false);
-  els.settings.showModal();
+  const field = section?.querySelector("input, textarea, select");
+  if (field) {
+    // The dialog claims focus while it opens. Keep handing that focus to the
+    // field until the open settles, then leave the dialog's tab order alone.
+    const place = () => {
+      if (!els.settings.open || document.activeElement === field) return;
+      section.scrollIntoView({ block: "start" });
+      field.focus();
+    };
+    const onFocusIn = () => { if (document.activeElement !== field) queueMicrotask(place); };
+    const stop = () => els.settings.removeEventListener("focusin", onFocusIn);
+    els.settings.addEventListener("focusin", onFocusIn);
+    els.settings.addEventListener("close", stop, { once: true });
+    setTimeout(stop, 250);
+    els.settings.showModal();
+    setTimeout(place, 0);
+    setTimeout(place, 60);
+  } else {
+    els.settings.showModal();
+  }
+}
+
+els.openSettings.addEventListener("click", () => openSettings());
+els.openProjects.addEventListener("click", () => {
+  const projects = $("settings-projects").closest("section");
+  openSettings({ section: projects, returnFocus: els.openProjects });
+});
+els.openSearch.addEventListener("click", () => {
+  els.searchWrap.hidden = false;
+  els.search.focus();
+  els.search.select();
 });
 els.settingsClose.addEventListener("click", () => els.settings.close());
 // Clicking the backdrop (the dialog element itself, outside its content) closes it.
 els.settings.addEventListener("click", (e) => { if (e.target === els.settings) els.settings.close(); });
-els.settings.addEventListener("close", () => els.openSettings.focus());
+els.settings.addEventListener("close", () => settingsReturn.focus());
 
 /* --------------------------------------------------------------------------
  * Startup
@@ -1787,6 +1852,7 @@ renderModelInfo();
 updateOnline();
 setSidebar(!NARROW_QUERY.matches);
 try { setDraft(localStorage.getItem(DRAFT_KEY) || ""); } catch { /* no saved draft */ }
+pickWelcome();
 renderChatList();
 renderMessages({ scroll: "bottom" });
 renderProjectSelect();

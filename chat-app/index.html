@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Chat</title>
+  <title>Anielle AI</title>
   <link rel="icon" href="assets/favicon-32.png" type="image/png" sizes="32x32">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
   <!-- Apply the saved theme before first paint so there's no light/dark flash.
@@ -49,23 +49,38 @@
 
     <!-- Sidebar: column on wide screens, off-canvas drawer on narrow ones -->
     <aside class="sidebar" id="sidebar" aria-label="Chats">
-      <div class="sidebar__header">
-        <span class="sidebar__title" data-i18n="chats">Chats</span>
+      <div class="sidebar__brand">
+        <div class="brand">
+          <img class="brand-logo brand-logo--light" src="assets/anielle-ai-mark-light.png" alt="Anielle AI" width="24" height="24">
+          <img class="brand-logo brand-logo--dark" src="assets/anielle-ai-mark-dark.png" alt="Anielle AI" width="24" height="24">
+          <span class="brand__name" aria-hidden="true">Anielle AI</span>
+        </div>
         <button type="button" class="icon-button" id="sidebar-close" aria-label="Close sidebar"
                 aria-controls="sidebar" title="Close sidebar">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>
         </button>
       </div>
 
-      <button type="button" class="button button--secondary sidebar__new" id="new-chat">
-        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
-        <span data-i18n="newChat">New chat</span>
-      </button>
-      <button type="button" class="button button--ghost sidebar__new" id="private-chat">
-        <span data-i18n="privateChat">Private chat</span>
-      </button>
+      <nav class="nav-list" aria-label="Shortcuts">
+        <button type="button" class="nav-row" id="new-chat">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+          <span data-i18n="newChat">New chat</span>
+        </button>
+        <button type="button" class="nav-row" id="open-search" aria-controls="chat-search">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-3.5-3.5"/></svg>
+          <span data-i18n="searchAction">Search</span>
+        </button>
+        <button type="button" class="nav-row" id="open-projects" aria-haspopup="dialog" aria-controls="settings-dialog">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/></svg>
+          <span data-i18n="projects">Projects</span>
+        </button>
+        <button type="button" class="nav-row" id="private-chat">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+          <span data-i18n="privateChat">Private chat</span>
+        </button>
+      </nav>
 
-      <div class="sidebar__search">
+      <div class="sidebar__search" id="chat-search-wrap" hidden>
         <label class="visually-hidden" for="chat-search">Search chats</label>
         <input type="search" class="input" id="chat-search" placeholder="Search chats" data-i18n-placeholder="search" autocomplete="off">
       </div>
@@ -86,7 +101,7 @@
     <!-- Click-to-close backdrop behind the drawer (narrow screens only) -->
     <div class="scrim" id="scrim" hidden></div>
 
-    <main class="main">
+    <main class="main" data-home="true">
       <header class="topbar">
         <button type="button" class="icon-button" id="sidebar-toggle" aria-label="Open sidebar"
                 aria-controls="sidebar" aria-expanded="true" title="Toggle sidebar">
@@ -107,17 +122,21 @@
         <span>You're offline. Your chats and drafts are safe; messages can be sent once you're back online.</span>
       </div>
 
+      <div class="stage">
       <section class="messages" id="messages" role="log" aria-label="Messages">
-        <div class="messages__inner" id="messages-inner">
-          <div class="empty-state" id="messages-empty">
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4z"/></svg>
-            <p data-i18n="emptyChat">Send a message to start the conversation.</p>
-          </div>
-        </div>
+        <div class="messages__inner" id="messages-inner"></div>
       </section>
 
       <!-- Plain-words status for screen readers (the visible status is decorative) -->
       <div class="visually-hidden" id="sr-status" role="status" aria-live="polite"></div>
+
+      <div class="welcome-bar" id="messages-empty">
+        <div class="welcome">
+          <img class="welcome-logo welcome-logo--light" src="assets/anielle-ai-mark-light.png" alt="Anielle AI" width="22" height="22">
+          <img class="welcome-logo welcome-logo--dark" src="assets/anielle-ai-mark-dark.png" alt="Anielle AI" width="22" height="22">
+          <h2 class="welcome-heading" id="welcome-heading"></h2>
+        </div>
+      </div>
 
       <form class="composer" id="composer">
         <button type="button" class="jump-latest" id="jump-latest" hidden>
@@ -149,6 +168,7 @@
           <span data-i18n="mistakes">AI can make mistakes. Check important information.</span>
         </p>
       </form>
+      </div>
     </main>
   </div>
 
