@@ -28,6 +28,9 @@
       if (appearance.textSize && appearance.textSize !== "default") root.dataset.textSize = appearance.textSize;
       if (appearance.font && appearance.font !== "system") root.dataset.font = appearance.font;
       if (appearance.motion === "reduce") root.dataset.motion = "reduce";
+      if (appearance.density === "compact" || appearance.density === "comfortable" || appearance.density === "spacious") {
+        root.dataset.density = appearance.density;
+      }
       if (language.interface === "es" || language.interface === "ar") {
         root.lang = language.interface;
         root.dir = language.interface === "ar" ? "rtl" : "ltr";
@@ -162,6 +165,7 @@
             <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none"/></svg>
           </button>
         </div>
+        <p class="instructions-flag" id="instructions-flag" hidden><span data-i18n="instructionsOn">Custom instructions are on</span></p>
         <p class="context-note" id="context-note" hidden></p>
         <p class="composer__footer">
           <span class="composer__hint" id="prompt-hint" data-i18n="hint">Enter to send, Shift+Enter for a new line. </span>
@@ -211,6 +215,12 @@
           <option value="reduce" data-i18n="motionReduce">Reduce motion</option>
         </select>
       </label>
+      <p class="field-label" id="density-label" data-i18n="density">Message density</p>
+      <fieldset class="segmented" id="density-options" aria-labelledby="density-label">
+        <label><input type="radio" name="density" value="compact"> <span data-i18n="compact">Compact</span></label>
+        <label><input type="radio" name="density" value="comfortable"> <span data-i18n="comfortable">Comfortable</span></label>
+        <label><input type="radio" name="density" value="spacious"> <span data-i18n="spacious">Spacious</span></label>
+      </fieldset>
     </section>
 
     <section class="dialog__section" aria-labelledby="settings-profile">
@@ -306,6 +316,10 @@
         <dt data-i18n="mode">Mode</dt><dd id="settings-model-mode"></dd>
         <dt data-i18n="provider">Provider</dt><dd id="settings-provider"></dd>
       </dl>
+      <label class="field"><span data-i18n="model">Model</span>
+        <select class="input" id="model-select"></select>
+      </label>
+      <p class="field-hint" data-i18n="modelPlaceholders">anielle-spark, anielle-flow and anielle-deep are placeholder names. No real model is connected. Mock mode replies either way. A live endpoint is sent the name you select.</p>
       <label class="check"><input type="checkbox" id="stream-toggle"> <span data-i18n="streamReplies">Stream replies</span></label>
       <div class="inline-add">
         <input class="input" id="model-choice" data-i18n-placeholder="modelName" placeholder="Add a model name">
@@ -322,6 +336,10 @@
       <p data-i18n="privacyLimits"></p>
       <button type="button" class="button button--secondary" id="export-data" data-i18n="exportData">Download my data</button>
     </section>
+    </div>
+    <div class="toast" id="settings-toast" role="status" aria-live="polite" hidden>
+      <span id="settings-toast-text"></span>
+      <button type="button" class="button button--small button--secondary" id="settings-undo" data-i18n="undo">Undo</button>
     </div>
   </dialog>
 </body>

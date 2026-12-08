@@ -28,7 +28,7 @@ Single-page AI chat app (HTML, CSS, vanilla JS, no build step). It is built sect
   - One design system of CSS variables (colors, spacing scale, type scale, radii, shadows) at the top of `styles.css`.
   - Light and dark themes follow the system setting by default and can be changed in Settings.
   - Replies render as markdown with syntax-highlighted code blocks. The libraries are markdown-it and highlight.js, loaded from jsDelivr with SRI hashes. If they fail to load, replies fall back to plain text.
-- **Settings:** `settings.js`. One document (`chat-app:settings`, version 2) with defaults, validation and migration. See below.
+- **Settings:** `settings.js`. One document (`chat-app:settings`, version 3) with defaults, validation and migration. See below. Changing a setting shows a Saved status with Undo.
 - **Model integration:** `api.js`.
 
 ## Running it
@@ -45,12 +45,12 @@ cd chat-app && python3 -m http.server 8000   # then open http://localhost:8000
 
 `settings.js` is the only place settings are defined, checked and stored. It is plain JS with JSDoc types, and it has no dependencies. The page reads it through `app.js`. Every control in the Settings dialog changes real behavior.
 
-The document is stored under `chat-app:settings`, version 2:
+The document is stored under `chat-app:settings`, version 3:
 
 ```js
 {
-  version: 2,
-  appearance: { theme: "system", textSize: "default", font: "system", motion: "system" },
+  version: 3,
+  appearance: { theme: "system", textSize: "default", font: "system", motion: "system", density: "comfortable" },
   profile: { displayName: "", callName: "", role: "", instructions: "", activeStyleId: null, styles: [] },
   projects: [],
   memory: { mode: "off", entries: [] },
@@ -60,9 +60,9 @@ The document is stored under `chat-app:settings`, version 2:
 }
 ```
 
-Defaults match the previous behavior: no extra text is sent, memory is off, notifications are off, text size and font stay as they were, and motion follows the operating system. A `null` model field means "use the constant in `api.js`". Choosing a saved model name, or turning streaming on or off, replaces that constant through `configure()`. "Use the configured model" puts the name from `api.js` back. The API key is not a setting. If a saved document contains one, it is dropped and never written back.
+Defaults match the previous behavior: no extra text is sent, memory is off, notifications are off, text size and font stay as they were, motion follows the operating system, and message density is Comfortable (the spacing the app already used). Compact and Spacious change the gap between messages. A version 2 document gains Comfortable and keeps everything else. A `null` model field means "use the constant in `api.js`". Choosing a saved model name, or turning streaming on or off, replaces that constant through `configure()`. "Use the configured model" puts the name from `api.js` back. The model menu also lists `anielle-spark`, `anielle-flow` and `anielle-deep`. These are placeholder names, not connected models. Mock mode replies no matter which one is selected. A real endpoint is sent the selected name, and the header shows that name. The API key is not a setting. If a saved document contains one, it is dropped and never written back. Every applied change shows a Saved status in a polite live region, with Undo to put the previous settings back.
 
-Profile instructions, a response style, a project's instructions and files, and memories (only while memory is On) are joined into one note and sent as a system message. The note starts with a line that these are text the user wrote and that they do not add tools or permissions. Nothing in that text can turn a feature on in the app. The composer shows the note that will be sent. A response language other than Automatic adds one "Reply in …" line. Automatic adds nothing.
+Profile instructions, a response style, a project's instructions and files, and memories (only while memory is On) are joined into one note and sent as a system message. The note starts with a line that these are text the user wrote and that they do not add tools or permissions. Nothing in that text can turn a feature on in the app. The composer shows the note that will be sent, and a "Custom instructions are on" line when custom instructions are set. That line stays up on a new chat, and the instructions are sent with it. A response language other than Automatic adds one "Reply in …" line. Automatic adds nothing.
 
 A project chosen in the top bar applies only to that chat. Memory On is the only mode that sends memories. Paused keeps the list but does not send it. The Remember button on a message is disabled unless memory is On, and it does nothing in a private chat.
 
@@ -76,7 +76,7 @@ Download my data saves the settings and the chats that are stored on this device
 
 Text size scales the root font size. The font choices are the system font, a serif, a monospace font, and OpenDyslexic. OpenDyslexic is loaded from jsDelivr (`fontsource/fonts/opendyslexic@5.2.5`, the SIL Open Font License 1.1). If that file does not load, the system font is used.
 
-People who already chose a theme under `chat-app:theme`, or who have a version 1 settings document, keep that theme and their model overrides. The new fields are filled with the defaults above, so existing chats do not suddenly send notes. The old theme key is still written, and the script in `index.html` also applies text size, font, motion and language before the first paint. Chats stay under `chat-app:v1`. A newer settings version is read and written back with its extra fields, not downgraded. Unreadable settings JSON is not overwritten.
+People who already chose a theme under `chat-app:theme`, or who have a version 1 or 2 settings document, keep that theme and their model overrides. The new fields are filled with the defaults above, so existing chats do not suddenly send notes, and density stays Comfortable until they change it. The old theme key is still written, and the script in `index.html` also applies text size, font, motion, density and language before the first paint. Chats stay under `chat-app:v1`. A newer settings version is read and written back with its extra fields, not downgraded. Unreadable settings JSON is not overwritten.
 
 Run the tests from the repo root (Node's built-in test runner, no packages to install):
 

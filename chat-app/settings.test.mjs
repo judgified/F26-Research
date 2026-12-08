@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  CHATS_KEY, CHATS_VERSION, LEGACY_THEME_KEY, SETTINGS_KEY,
+  CHATS_KEY, CHATS_VERSION, DENSITIES, LEGACY_THEME_KEY, PLACEHOLDER_MODELS, SETTINGS_KEY,
   chatsPayload, composeContext, defaultSettings, exportBundle, isQuietHours, loadSettings,
   migrateChats, migrateSettings, modelOverrides, persistableChats, saveSettings,
   shouldNotify, updateSettings, validateSettings, withTheme,
@@ -32,8 +32,11 @@ const sampleChat = {
 
 test("defaults are system theme and no model override", () => {
   const settings = defaultSettings();
-  assert.equal(settings.version, 2);
+  assert.equal(settings.version, 3);
   assert.equal(settings.appearance.theme, "system");
+  assert.equal(settings.appearance.density, "comfortable");
+  assert.deepEqual(DENSITIES, ["compact", "comfortable", "spacious"]);
+  assert.deepEqual(PLACEHOLDER_MODELS, ["anielle-spark", "anielle-flow", "anielle-deep"]);
   assert.deepEqual(settings.model, { endpoint: null, name: null, stream: null, choices: [] });
   assert.deepEqual(modelOverrides(settings), {});
 });
@@ -90,7 +93,8 @@ test("an existing settings document wins over the legacy theme key", () => {
     { legacyTheme: "dark" },
   );
   assert.equal(migrated.value.appearance.theme, "light");
-  assert.equal(migrated.value.version, 2);
+  assert.equal(migrated.value.appearance.density, "comfortable");
+  assert.equal(migrated.value.version, 3);
   assert.equal(migrated.value.profile.instructions, "");
   assert.equal(migrated.value.memory.mode, "off");
   assert.equal(migrated.rewritten, true);
@@ -161,6 +165,30 @@ test("chats without a version become version 1 without dropping nodes", () => {
   assert.equal("note" in migrated.value, false);
 });
 
+test("a missing density stays comfortable and a placeholder model name persists", () => {
+  const settings = migrateSettings({
+    version: 2,
+    appearance: { theme: "dark", textSize: "large", font: "serif", motion: "reduce" },
+    profile: { instructions: "Keep me" },
+    model: { name: "kept-model" },
+  }, {});
+  assert.equal(settings.value.version, 3);
+  assert.equal(settings.value.appearance.density, "comfortable");
+  assert.equal(settings.value.appearance.textSize, "large");
+  assert.equal(settings.value.appearance.font, "serif");
+  assert.equal(settings.value.appearance.theme, "dark");
+  assert.equal(settings.value.profile.instructions, "Keep me");
+  assert.equal(settings.value.model.name, "kept-model");
+  assert.equal(settings.rewritten, true);
+  const chosen = updateSettings(settings.value, { appearance: { density: "compact" }, model: { name: "anielle-flow" } }).value;
+  assert.equal(chosen.appearance.density, "compact");
+  assert.equal(chosen.appearance.textSize, "large");
+  assert.equal(modelOverrides(chosen).MODEL, "anielle-flow");
+  const bad = validateSettings({ appearance: { density: "tight" } });
+  assert.equal(bad.value.appearance.density, "comfortable");
+  assert.ok(bad.issues.some((issue) => issue.path === "appearance.density"));
+});
+
 test("a newer chat document is not rewritten", () => {
   const stored = { version: 3, currentId: "c1", chats: sampleChat.chats, extraFlag: true };
   const migrated = migrateChats(stored);
@@ -192,6 +220,7 @@ test("version 1 settings keep the theme and do not add notes", () => {
   assert.equal(migrated.value.appearance.textSize, "default");
   assert.equal(migrated.value.appearance.font, "system");
   assert.equal(migrated.value.appearance.motion, "system");
+  assert.equal(migrated.value.appearance.density, "comfortable");
   assert.equal(migrated.value.model.name, "kept-model");
   assert.equal(composeContext(migrated.value), "");
   assert.equal(shouldNotify(migrated.value, new Date("2026-01-01T12:00:00")), false);

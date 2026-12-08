@@ -101,5 +101,14 @@
   "breakBody": "طلبت تذكيراً كل {minutes} دقيقة.",
   "english": "الإنجليزية",
   "spanish": "الإسبانية",
-  "arabic": "العربية"
+  "arabic": "العربية",
+  "density": "كثافة الرسائل",
+  "compact": "مدمجة",
+  "comfortable": "مريحة",
+  "spacious": "واسعة",
+  "saved": "تم الحفظ",
+  "undone": "تم التراجع",
+  "undo": "تراجع",
+  "instructionsOn": "التعليمات المخصصة مفعّلة",
+  "modelPlaceholders": "الأسماء anielle-spark و anielle-flow و anielle-deep أسماء تجريبية. لا يوجد نموذج حقيقي متصل. وضع التجربة يرد في كل الأحوال. نقطة النهاية الحقيقية تستلم الاسم الذي تختاره."
 }

@@ -15,6 +15,7 @@
  *   6 language: language
  *   7 notifications: notifications
  *   9 model list: model.choices
+ *   10 density: appearance.density (settings version 3)
  * Stage 8 (export) uses exportBundle and does not add a stored field.
  *
  * Model endpoint/name/stream are overrides. null means "use api.js".
@@ -27,13 +28,14 @@ export const SETTINGS_KEY = "chat-app:settings";
 export const LEGACY_THEME_KEY = "chat-app:theme";
 export const CHATS_KEY = "chat-app:v1";
 
-export const SETTINGS_VERSION = 2;
+export const SETTINGS_VERSION = 3;
 export const CHATS_VERSION = 1;
 
 /** @typedef {"system" | "light" | "dark"} ThemePreference */
 /** @typedef {"small" | "default" | "large" | "xlarge"} TextSize */
 /** @typedef {"system" | "serif" | "mono" | "dyslexic"} FontChoice */
 /** @typedef {"system" | "reduce"} MotionChoice */
+/** @typedef {"compact" | "comfortable" | "spacious"} DensityChoice */
 /** @typedef {"off" | "paused" | "on"} MemoryMode */
 
 /**
@@ -54,6 +56,9 @@ export const THEMES = ["system", "light", "dark"];
 export const TEXT_SIZES = ["small", "default", "large", "xlarge"];
 export const FONTS = ["system", "serif", "mono", "dyslexic"];
 export const MOTIONS = ["system", "reduce"];
+export const DENSITIES = ["compact", "comfortable", "spacious"];
+/** Placeholder model names. Nothing is connected to these. */
+export const PLACEHOLDER_MODELS = ["anielle-spark", "anielle-flow", "anielle-deep"];
 export const MEMORY_MODES = ["off", "paused", "on"];
 export const INTERFACE_LANGS = ["en", "es", "ar"];
 export const RESPONSE_LANGS = ["auto", "en", "es", "ar"];
@@ -74,7 +79,7 @@ const MAX_MEMORIES = 50;
 export function defaultSettings() {
   return {
     version: SETTINGS_VERSION,
-    appearance: { theme: "system", textSize: "default", font: "system", motion: "system" },
+    appearance: { theme: "system", textSize: "default", font: "system", motion: "system", density: "comfortable" },
     profile: { displayName: "", callName: "", role: "", instructions: "", activeStyleId: null, styles: [] },
     projects: [],
     memory: { mode: "off", entries: [] },
@@ -100,6 +105,7 @@ export function validateSettings(input) {
     textSize: oneOf(appearanceIn.textSize, TEXT_SIZES, "default", "appearance.textSize", "Text size was reset.", issues, { allowEmpty: true }),
     font: oneOf(appearanceIn.font, FONTS, "system", "appearance.font", "Font was reset.", issues, { allowEmpty: true }),
     motion: oneOf(appearanceIn.motion, MOTIONS, "system", "appearance.motion", "Motion was reset.", issues, { allowEmpty: true }),
+    density: oneOf(appearanceIn.density, DENSITIES, "comfortable", "appearance.density", "Message density was reset.", issues, { allowEmpty: true }),
   };
 
   const profileIn = isObject(source.profile) ? source.profile : {};

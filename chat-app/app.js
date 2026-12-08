@@ -23,7 +23,7 @@
  */
 import { sendToModel, CONFIG, configure } from "./api.js";
 import {
-  CHATS_KEY, loadSettings, saveSettings, updateSettings, modelOverrides, migrateChats, chatsPayload,
+  CHATS_KEY, PLACEHOLDER_MODELS, loadSettings, saveSettings, updateSettings, modelOverrides, migrateChats, chatsPayload,
   composeContext, shouldNotify, isQuietHours, exportBundle,
 } from "./settings.js";
 import { t, loadLocale, applyTranslations } from "./i18n.js";
@@ -88,6 +88,10 @@ const els = {
   fileInput: $("file-input"),
   mic: $("mic"),
   contextNote: $("context-note"),
+  instructionsFlag: $("instructions-flag"),
+  toast: $("settings-toast"),
+  toastText: $("settings-toast-text"),
+  toastUndo: $("settings-undo"),
   projectSelect: $("chat-project"),
   privateChat: $("private-chat"),
   jump: $("jump-latest"),
@@ -124,7 +128,7 @@ const currentChat = () => state.chats.find((c) => c.id === state.currentId);
 const FILE_ENDPOINT = CONFIG.ENDPOINT;
 const FILE_MODEL = CONFIG.MODEL;
 const FILE_STREAM = CONFIG.STREAM;
-const modelName = () => (CONFIG.MOCK ? "mock-model" : CONFIG.MODEL);
+const modelName = () => state.settings?.model?.name || (CONFIG.MOCK ? "mock-model" : CONFIG.MODEL);
 const prefersReducedMotion = () =>
   state.settings?.appearance.motion === "reduce" || REDUCED_MOTION.matches;
 const localeTag = () => {
@@ -1425,6 +1429,7 @@ function applyTheme() {
   else delete root.dataset.font;
   if (appearance?.motion === "reduce") root.dataset.motion = "reduce";
   else delete root.dataset.motion;
+  root.dataset.density = appearance?.density || "comfortable";
   const lang = state.settings?.language.interface || "en";
   root.lang = lang;
   root.dir = lang === "ar" ? "rtl" : "ltr";
@@ -1444,12 +1449,19 @@ function updateContextNote() {
   const note = currentChat() ? contextFor(currentChat()) : composeContext(state.settings, { project: null });
   els.contextNote.hidden = !note;
   els.contextNote.textContent = note ? `${t("contextLabel")}: ${note}` : "";
+  els.instructionsFlag.hidden = !state.settings?.profile.instructions.trim();
 }
 
-function commitSettings(patch) {
-  const next = updateSettings(state.settings, patch);
-  state.settings = next.value;
-  saveSettings(localStorage, state.settings, { extra: state.settingsExtra });
+let undoSnapshot = null;
+
+function showToast(message, canUndo) {
+  els.toastText.textContent = message;
+  els.toastUndo.hidden = !canUndo;
+  els.toast.hidden = false;
+  (els.settings.open ? els.settings : document.body).append(els.toast);
+}
+
+function applySettingsDocument() {
   const overrides = modelOverrides(state.settings);
   configure({
     ENDPOINT: overrides.ENDPOINT || FILE_ENDPOINT,
@@ -1459,8 +1471,34 @@ function commitSettings(patch) {
   applyTheme();
   renderModelInfo();
   renderChatList();
+  renderProjectSelect();
   renderMessages({ scroll: "keep" });
+  updateContextNote();
+  if (els.settings.open) fillSettingsForm();
+}
+
+function commitSettings(patch, { undoable = true } = {}) {
+  const previous = undoable ? JSON.parse(JSON.stringify(state.settings)) : null;
+  const next = updateSettings(state.settings, patch);
+  state.settings = next.value;
+  saveSettings(localStorage, state.settings, { extra: state.settingsExtra });
+  applySettingsDocument();
+  if (undoable) {
+    undoSnapshot = previous;
+    showToast(t("saved"), true);
+  }
   return next;
+}
+
+async function undoSettings() {
+  if (!undoSnapshot) return;
+  state.settings = undoSnapshot;
+  undoSnapshot = null;
+  saveSettings(localStorage, state.settings, { extra: state.settingsExtra });
+  await loadLocale(state.settings.language.interface);
+  applySettingsDocument();
+  refreshLanguage();
+  showToast(t("undone"), false);
 }
 
 function rememberText(text) {
@@ -1593,9 +1631,22 @@ function renderMemoryList() {
 }
 
 function renderModelList() {
+  const select = $("model-select");
+  const names = [...PLACEHOLDER_MODELS];
+  for (const name of state.settings.model.choices) if (!names.includes(name)) names.push(name);
+  const configured = el("option", "", t("configuredModel"));
+  configured.value = "";
+  const options = names.map((name) => {
+    const option = el("option", "", name);
+    option.value = name;
+    return option;
+  });
+  select.replaceChildren(configured, ...options);
+  select.value = names.includes(state.settings.model.name) ? state.settings.model.name : "";
+
   const list = $("model-list");
-  const names = [...state.settings.model.choices];
-  list.replaceChildren(...names.map((name) => {
+  const custom = state.settings.model.choices.filter((name) => !PLACEHOLDER_MODELS.includes(name));
+  list.replaceChildren(...custom.map((name) => {
     const item = el("li");
     const use = el("button", "button button--small button--secondary", name);
     use.type = "button";
@@ -1618,6 +1669,7 @@ function renderModelList() {
 function fillSettingsForm() {
   const settings = state.settings;
   $("text-size").value = settings.appearance.textSize;
+  for (const radio of document.querySelectorAll('input[name="density"]')) radio.checked = radio.value === settings.appearance.density;
   $("font-choice").value = settings.appearance.font;
   $("motion-choice").value = settings.appearance.motion;
   $("profile-name").value = settings.profile.displayName;
@@ -1641,6 +1693,11 @@ function bindSettingsForm() {
   $("text-size").addEventListener("change", () => commitSettings({ appearance: { textSize: $("text-size").value } }));
   $("font-choice").addEventListener("change", () => commitSettings({ appearance: { font: $("font-choice").value } }));
   $("motion-choice").addEventListener("change", () => commitSettings({ appearance: { motion: $("motion-choice").value } }));
+  for (const radio of document.querySelectorAll('input[name="density"]')) {
+    radio.addEventListener("change", () => {
+      if (radio.checked) commitSettings({ appearance: { density: radio.value } });
+    });
+  }
   for (const id of ["profile-name", "profile-call", "profile-role", "profile-instructions"]) {
     $(id).addEventListener("change", () => commitSettings({
       profile: {
@@ -1684,6 +1741,7 @@ function bindSettingsForm() {
     commitSettings({ language: { interface: $("lang-interface").value } });
     await loadLocale(state.settings.language.interface);
     refreshLanguage();
+    if (undoSnapshot) showToast(t("saved"), true);
   });
   $("lang-response").addEventListener("change", () => commitSettings({ language: { response: $("lang-response").value } }));
   $("lang-spoken").addEventListener("change", () => commitSettings({ language: { spoken: $("lang-spoken").value } }));
@@ -1702,6 +1760,9 @@ function bindSettingsForm() {
     scheduleBreak();
   });
   $("stream-toggle").addEventListener("change", () => commitSettings({ model: { stream: $("stream-toggle").checked } }));
+  $("model-select").addEventListener("change", () => {
+    commitSettings({ model: { name: $("model-select").value || null } });
+  });
   $("model-add").addEventListener("click", () => {
     const name = $("model-choice").value.trim();
     if (!name) return;
@@ -1813,6 +1874,7 @@ function openSettings({ section, returnFocus } = {}) {
   } else {
     els.settings.showModal();
   }
+  if (!els.toast.hidden) els.settings.append(els.toast);
 }
 
 els.openSettings.addEventListener("click", () => openSettings());
@@ -1828,7 +1890,11 @@ els.openSearch.addEventListener("click", () => {
 els.settingsClose.addEventListener("click", () => els.settings.close());
 // Clicking the backdrop (the dialog element itself, outside its content) closes it.
 els.settings.addEventListener("click", (e) => { if (e.target === els.settings) els.settings.close(); });
-els.settings.addEventListener("close", () => settingsReturn.focus());
+els.settings.addEventListener("close", () => {
+  if (!els.toast.hidden) document.body.append(els.toast);
+  settingsReturn.focus();
+});
+els.toastUndo.addEventListener("click", () => { void undoSettings(); });
 
 /* --------------------------------------------------------------------------
  * Startup

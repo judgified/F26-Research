@@ -84,6 +84,9 @@
   --topbar-height: 3.25rem;
   --content-max-width: 48rem;         /* reading width of the message column */
   --composer-max-height: 12rem;       /* textarea stops growing here, then scrolls */
+  --message-gap: var(--space-5);      /* comfortable density, the original spacing */
+  --message-pad: var(--space-6);
+  --bubble-pad-block: var(--space-2);
   --icon-button-size: 2.25rem;
   --action-button-size: 1.875rem;     /* copy / edit / regenerate / switcher */
 
@@ -146,6 +149,22 @@
   font-weight: 400;
   font-style: normal;
   font-display: swap;
+}
+
+:root[data-density="compact"] {
+  --message-gap: var(--space-2);
+  --message-pad: var(--space-3);
+  --bubble-pad-block: var(--space-1);
+}
+:root[data-density="comfortable"] {
+  --message-gap: var(--space-5);
+  --message-pad: var(--space-6);
+  --bubble-pad-block: var(--space-2);
+}
+:root[data-density="spacious"] {
+  --message-gap: var(--space-8);
+  --message-pad: var(--space-8);
+  --bubble-pad-block: var(--space-4);
 }
 
 :root[data-text-size="small"] { font-size: 87.5%; }
@@ -650,10 +669,10 @@ textarea::placeholder { color: var(--color-text-muted); }
 .messages__inner {
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
+  gap: var(--message-gap);
   max-width: var(--content-max-width);
   margin: 0 auto;
-  padding: var(--space-6) var(--space-4);
+  padding: var(--message-pad) var(--space-4);
 }
 
 /* ==========================================================================
@@ -671,7 +690,7 @@ textarea::placeholder { color: var(--color-text-muted); }
 
 .message--user { align-self: flex-end; align-items: flex-end; max-width: 85%; }
 .message--user .message__body {
-  padding: var(--space-2) var(--space-4);
+  padding: var(--bubble-pad-block) var(--space-4);
   border-radius: var(--radius-lg);
   background: var(--color-user-bubble);
 }
@@ -1038,7 +1057,7 @@ textarea::placeholder { color: var(--color-text-muted); }
    Settings dialog
    ========================================================================== */
 .dialog {
-  display: flex;
+  display: none;
   flex-direction: column;
   width: min(36rem, calc(100vw - 2 * var(--space-4)));
   max-height: calc(100dvh - 2 * var(--space-4));
@@ -1050,7 +1069,37 @@ textarea::placeholder { color: var(--color-text-muted); }
   box-shadow: var(--shadow-lg);
 }
 
+.dialog[open] { display: flex; }
 .dialog__body { overflow: auto; }
+.field-label { margin: var(--space-3) 0 var(--space-2); font-size: var(--text-sm); color: var(--color-text-muted); }
+#density-options { margin-top: 0; }
+
+.toast {
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  box-shadow: var(--shadow-md);
+  font-size: var(--text-sm);
+}
+.toast[hidden],
+#settings-undo[hidden] { display: none; }
+.dialog > .toast { flex-shrink: 0; }
+.toast:not([hidden]) { display: flex; }
+body > .toast {
+  position: fixed;
+  z-index: 40;
+  bottom: var(--space-4);
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: min(20rem, calc(100vw - 2rem));
+  margin: 0;
+}
 
 .dialog::backdrop { background: var(--color-scrim); }
 
@@ -1113,6 +1162,17 @@ textarea::placeholder { color: var(--color-text-muted); }
 .setting-list li { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
 .setting-list li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-select { width: auto; max-width: 10rem; padding: var(--space-1) var(--space-2); font-size: var(--text-xs); }
+.instructions-flag {
+  width: fit-content;
+  max-width: var(--content-max-width);
+  margin: 0 auto var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--color-accent-soft);
+  color: var(--color-text);
+  font-size: var(--text-xs);
+}
+.instructions-flag[hidden] { display: none; }
 .context-note {
   max-width: var(--content-max-width);
   margin: 0 auto var(--space-2);

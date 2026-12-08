@@ -101,5 +101,14 @@
   "breakBody": "Pediste un aviso cada {minutes} minutos.",
   "english": "Inglés",
   "spanish": "Español",
-  "arabic": "Árabe"
+  "arabic": "Árabe",
+  "density": "Densidad de los mensajes",
+  "compact": "Compacta",
+  "comfortable": "Cómoda",
+  "spacious": "Amplia",
+  "saved": "Guardado",
+  "undone": "Deshecho",
+  "undo": "Deshacer",
+  "instructionsOn": "Las instrucciones personalizadas están activas",
+  "modelPlaceholders": "anielle-spark, anielle-flow y anielle-deep son nombres de relleno. No hay un modelo real conectado. El modo de prueba responde igual. Un endpoint real recibe el nombre elegido."
 }

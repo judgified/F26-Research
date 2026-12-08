@@ -101,5 +101,14 @@
   "breakBody": "You asked for a reminder every {minutes} minutes.",
   "english": "English",
   "spanish": "Spanish",
-  "arabic": "Arabic"
+  "arabic": "Arabic",
+  "density": "Message density",
+  "compact": "Compact",
+  "comfortable": "Comfortable",
+  "spacious": "Spacious",
+  "saved": "Saved",
+  "undone": "Undone",
+  "undo": "Undo",
+  "instructionsOn": "Custom instructions are on",
+  "modelPlaceholders": "anielle-spark, anielle-flow and anielle-deep are placeholder names. No real model is connected. Mock mode replies either way. A live endpoint is sent the name you select."
 }
