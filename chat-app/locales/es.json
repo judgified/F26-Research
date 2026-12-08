@@ -109,6 +109,17 @@
   "saved": "Guardado",
   "undone": "Deshecho",
   "undo": "Deshacer",
+  "pinChat": "Fijar {title}",
+  "unpinChat": "Quitar fijación de {title}",
+  "archiveChat": "Archivar {title}",
+  "restoreChat": "Restaurar {title}",
+  "deleteChat": "Eliminar {title}",
+  "pinned": "Fijado",
+  "archived": "Archivados",
+  "noArchived": "No hay chats archivados.",
+  "deleteTitle": "¿Eliminar este chat?",
+  "deleteBody": "\"{title}\" se quitará de este navegador. No se puede deshacer.",
+  "cancel": "Cancelar",
   "instructionsOn": "Las instrucciones personalizadas están activas",
   "modelPlaceholders": "anielle-spark, anielle-flow y anielle-deep son nombres de relleno. No hay un modelo real conectado. El modo de prueba responde igual. Un endpoint real recibe el nombre elegido."
 }

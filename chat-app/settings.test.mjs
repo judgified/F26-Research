@@ -146,26 +146,48 @@ test("saved settings never contain an API key", () => {
   assert.equal(raw.includes("API_KEY"), false);
 });
 
-test("version 1 chats pass through with their nodes untouched", () => {
+test("version 1 chats keep their nodes and gain pin and archive flags", () => {
   const migrated = migrateChats(sampleChat);
-  assert.equal(migrated.rewritten, false);
+  assert.equal(migrated.rewritten, true);
   assert.equal(migrated.newer, false);
-  assert.deepEqual(migrated.value, sampleChat);
-  assert.equal(migrated.value.chats[0].nodes.a1.pending, true);
-  assert.equal(migrated.value.chats[0].nodes.a1.error, "old");
-  assert.deepEqual(chatsPayload(migrated.value), sampleChat);
+  assert.equal(migrated.value.version, CHATS_VERSION);
+  const chat = migrated.value.chats[0];
+  assert.equal(chat.pinned, false);
+  assert.equal(chat.archived, false);
+  assert.equal(chat.title, "Hello");
+  assert.equal(chat.nodes.a1.pending, true);
+  assert.equal(chat.nodes.a1.error, "old");
+  assert.equal(chat.nodes, sampleChat.chats[0].nodes);
+  const payload = chatsPayload(migrated.value);
+  assert.equal(payload.version, 2);
+  assert.equal(payload.chats[0].pinned, false);
+  assert.equal(payload.chats[0].nodes.a1.content, "Yes");
 });
 
-test("chats without a version become version 1 without dropping nodes", () => {
+test("chats without a version become version 2 without dropping nodes", () => {
   const legacy = { currentId: "c1", chats: sampleChat.chats, note: "keep-me-out-of-v1" };
   const migrated = migrateChats(legacy);
   assert.equal(migrated.rewritten, true);
   assert.equal(migrated.value.version, CHATS_VERSION);
-  assert.equal(migrated.value.chats, sampleChat.chats);
+  assert.equal(migrated.value.chats[0].nodes, sampleChat.chats[0].nodes);
+  assert.equal(migrated.value.chats[0].pinned, false);
+  assert.equal(migrated.value.chats[0].archived, false);
   assert.equal("note" in migrated.value, false);
 });
 
-test("a missing density stays comfortable and a placeholder model name persists", () => {
+test("saved pin, archive and project survive, and a missing density stays comfortable", () => {
+  const stored = {
+    version: 2,
+    currentId: "c1",
+    chats: [{ ...sampleChat.chats[0], pinned: true, archived: true, projectId: "p1" }],
+  };
+  const migrated = migrateChats(stored);
+  assert.equal(migrated.rewritten, false);
+  assert.equal(migrated.value.chats[0].pinned, true);
+  assert.equal(migrated.value.chats[0].archived, true);
+  assert.equal(migrated.value.chats[0].projectId, "p1");
+  assert.equal(migrated.value.chats[0].nodes.a1.content, "Yes");
+
   const settings = migrateSettings({
     version: 2,
     appearance: { theme: "dark", textSize: "large", font: "serif", motion: "reduce" },

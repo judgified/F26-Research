@@ -69,6 +69,9 @@ const els = {
   openProjects: $("open-projects"),
   list: $("chat-list"),
   listEmpty: $("chat-list-empty"),
+  archivedList: $("archived-list"),
+  archivedHeading: $("archived-heading"),
+  archivedEmpty: $("archived-empty"),
   title: $("chat-title"),
   modelName: $("model-name"),
   modelMode: $("model-mode"),
@@ -92,6 +95,11 @@ const els = {
   toast: $("settings-toast"),
   toastText: $("settings-toast-text"),
   toastUndo: $("settings-undo"),
+  confirm: $("confirm-dialog"),
+  confirmTitle: $("confirm-title"),
+  confirmText: $("confirm-text"),
+  confirmCancel: $("confirm-cancel"),
+  confirmOk: $("confirm-ok"),
   projectSelect: $("chat-project"),
   privateChat: $("private-chat"),
   jump: $("jump-latest"),
@@ -103,7 +111,7 @@ const els = {
 /* --------------------------------------------------------------------------
  * State
  *
- * chat = { id, title, renamed, createdAt, updatedAt, nodes }
+ * chat = { id, title, renamed, pinned, archived, createdAt, updatedAt, nodes }
  * nodes is a map of id -> node, always containing a "root" node:
  * node = { id, parentId, role, content, children: [ids], active: index,
  *          edited?, origin?, model?, pending?, stopped?, interrupted?,
@@ -203,7 +211,7 @@ function saveDraft() {
 function createChat() {
   const now = Date.now();
   const chat = {
-    id: uid(), title: NEW_CHAT_TITLE, renamed: false, createdAt: now, updatedAt: now,
+    id: uid(), title: NEW_CHAT_TITLE, renamed: false, pinned: false, archived: false, createdAt: now, updatedAt: now,
     nodes: { root: { id: "root", parentId: null, role: "root", content: "", children: [], active: 0 } },
   };
   state.chats.push(chat);
@@ -434,8 +442,34 @@ function renameChat(chat, title) {
   }
 }
 
-function deleteChat(chat) {
-  if (!window.confirm(`Delete "${chat.title}"? This can't be undone.`)) return;
+let confirmResolver = null;
+
+function confirmDelete(chat) {
+  const returnFocus = document.activeElement;
+  els.confirmTitle.textContent = t("deleteTitle");
+  els.confirmText.textContent = t("deleteBody", { title: chat.title });
+  return new Promise((resolve) => {
+    confirmResolver = (ok) => {
+      resolve(ok);
+      if (!ok && returnFocus instanceof HTMLElement && returnFocus.isConnected) returnFocus.focus();
+    };
+    els.confirm.showModal();
+    els.confirmCancel.focus();
+    // The Enter key that opened the dialog would otherwise activate
+    // whichever button just received focus, on keyup.
+    const swallow = (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    els.confirm.addEventListener("keyup", swallow, { capture: true, once: true });
+  });
+}
+
+async function deleteChat(chat) {
+  const ok = await confirmDelete(chat);
+  if (!ok) return;
   if (state.stream?.chatId === chat.id) stop();
   state.chats = state.chats.filter((c) => c.id !== chat.id);
   if (state.currentId === chat.id) {
@@ -445,6 +479,8 @@ function deleteChat(chat) {
   }
   save();
   renderChatList();
+  const next = els.list.querySelector("button, a") || els.archivedList.querySelector("button, a") || els.newChat;
+  next.focus();
 }
 
 function selectChat(id) {
@@ -514,6 +550,9 @@ const ICONS = {
   prev: '<path d="M15 6l-6 6 6 6"/>',
   next: '<path d="M9 6l6 6-6 6"/>',
   delete: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+  pin: '<path d="M9 4h6v6l2 2v2H7v-2l2-2V4zM12 14v6"/>',
+  archive: '<path d="M3 7h18v4H3zM5 11v8h14v-8M10 15h4"/>',
+  restore: '<path d="M4 13v5h16v-5M12 16V4M8 8l4-4 4 4"/>',
   alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5h.01"/>',
   stop: '<rect x="7" y="7" width="10" height="10" rx="1.5"/>',
 };
@@ -1088,23 +1127,35 @@ els.jump.addEventListener("click", () => {
  * ------------------------------------------------------------------------ */
 function chatMatches(chat, query) {
   if (chat.title.toLowerCase().includes(query)) return true;
-  return Object.values(chat.nodes).some((n) => n.content.toLowerCase().includes(query));
+  const project = state.settings?.projects?.find((item) => item.id === chat.projectId);
+  if (project?.name.toLowerCase().includes(query)) return true;
+  return Object.values(chat.nodes || {}).some((n) => n.content?.toLowerCase().includes(query));
+}
+
+function byRecency(a, b) {
+  return (b.pinned === true) - (a.pinned === true) || b.updatedAt - a.updatedAt;
 }
 
 function renderChatList() {
   const query = els.search.value.trim().toLowerCase();
-  const visible = [...state.chats]
-    .sort((a, b) => b.updatedAt - a.updatedAt)
-    .filter((c) => !query || chatMatches(c, query));
+  const matches = (chat) => !query || chatMatches(chat, query);
+  const active = state.chats.filter((chat) => !chat.archived && matches(chat)).sort(byRecency);
+  const archived = state.chats.filter((chat) => chat.archived && matches(chat)).sort(byRecency);
 
-  els.list.replaceChildren(...visible.map(chatListItem));
-  els.listEmpty.hidden = visible.length > 0;
+  els.list.replaceChildren(...active.map((chat) => chatListItem(chat)));
+  els.archivedList.replaceChildren(...archived.map((chat) => chatListItem(chat)));
+  els.listEmpty.hidden = active.length > 0 || archived.length > 0;
   els.listEmpty.textContent = state.chats.length === 0
     ? t("noChats")
     : t("noMatch", { query: els.search.value.trim() });
+  const showArchived = state.chats.some((chat) => chat.archived) && (!query || archived.length > 0);
+  els.archivedHeading.hidden = !showArchived;
+  els.archivedList.hidden = archived.length === 0;
+  els.archivedEmpty.hidden = !(showArchived && archived.length === 0);
+  els.archivedEmpty.textContent = query ? t("noMatch", { query: els.search.value.trim() }) : t("noArchived");
   els.title.textContent = currentChat()?.title ?? NEW_CHAT_TITLE;
 
-  const input = els.list.querySelector(".chat-item__rename");
+  const input = els.sidebar.querySelector(".chat-item__rename");
   if (input) {
     input.focus();
     if (state.renameDraft == null) input.select();
@@ -1141,16 +1192,38 @@ function chatListItem(chat) {
     return li;
   }
 
-  const select = el("button", "chat-list__item", chat.title);
+  const select = el("button", "chat-list__item");
   select.type = "button";
   select.title = `${chat.title} — ${formatTime(chat.updatedAt)}`;
+  if (chat.pinned) {
+    const mark = el("span", "pin-mark");
+    mark.innerHTML = svg("pin");
+    mark.setAttribute("aria-hidden", "true");
+    select.append(mark);
+  }
+  select.append(el("span", "chat-list__title", chat.title));
+  const label = chat.pinned ? `${t("pinned")}: ${chat.title}` : chat.title;
+  select.setAttribute("aria-label", label);
   if (chat.id === state.currentId) select.setAttribute("aria-current", "page");
   select.addEventListener("click", () => selectChat(chat.id));
 
+  const pin = actionButton(
+    "pin",
+    chat.pinned ? t("unpinChat", { title: chat.title }) : t("pinChat", { title: chat.title }),
+    () => { chat.pinned = !chat.pinned; save(); renderChatList(); },
+  );
+  pin.setAttribute("aria-pressed", String(Boolean(chat.pinned)));
+  const archive = actionButton(
+    chat.archived ? "restore" : "archive",
+    chat.archived ? t("restoreChat", { title: chat.title }) : t("archiveChat", { title: chat.title }),
+    () => { chat.archived = !chat.archived; save(); renderChatList(); },
+  );
   const actions = el("div", "chat-item__actions");
   actions.append(
+    pin,
+    archive,
     actionButton("edit", `Rename chat: ${chat.title}`, () => { state.renamingId = chat.id; renderChatList(); }),
-    actionButton("delete", `Delete chat: ${chat.title}`, () => deleteChat(chat), { danger: true }),
+    actionButton("delete", t("deleteChat", { title: chat.title }), () => { void deleteChat(chat); }, { danger: true }),
   );
   if (chat.private) row.append(badge(t("privateBadge"), "warning"));
   row.append(select, actions);
@@ -1895,6 +1968,13 @@ els.settings.addEventListener("close", () => {
   settingsReturn.focus();
 });
 els.toastUndo.addEventListener("click", () => { void undoSettings(); });
+els.confirmCancel.addEventListener("click", () => els.confirm.close("cancel"));
+els.confirmOk.addEventListener("click", () => els.confirm.close("ok"));
+els.confirm.addEventListener("close", () => {
+  const resolve = confirmResolver;
+  confirmResolver = null;
+  resolve?.(els.confirm.returnValue === "ok");
+});
 
 /* --------------------------------------------------------------------------
  * Startup

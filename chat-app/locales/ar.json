@@ -109,6 +109,17 @@
   "saved": "تم الحفظ",
   "undone": "تم التراجع",
   "undo": "تراجع",
+  "pinChat": "تثبيت {title}",
+  "unpinChat": "إلغاء تثبيت {title}",
+  "archiveChat": "أرشفة {title}",
+  "restoreChat": "استعادة {title}",
+  "deleteChat": "حذف {title}",
+  "pinned": "مثبّت",
+  "archived": "المؤرشفة",
+  "noArchived": "لا توجد محادثات مؤرشفة.",
+  "deleteTitle": "حذف هذه المحادثة؟",
+  "deleteBody": "ستُحذف \"{title}\" من هذا المتصفح. لا يمكن التراجع.",
+  "cancel": "إلغاء",
   "instructionsOn": "التعليمات المخصصة مفعّلة",
   "modelPlaceholders": "الأسماء anielle-spark و anielle-flow و anielle-deep أسماء تجريبية. لا يوجد نموذج حقيقي متصل. وضع التجربة يرد في كل الأحوال. نقطة النهاية الحقيقية تستلم الاسم الذي تختاره."
 }

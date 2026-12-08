@@ -109,6 +109,17 @@
   "saved": "Saved",
   "undone": "Undone",
   "undo": "Undo",
+  "pinChat": "Pin {title}",
+  "unpinChat": "Unpin {title}",
+  "archiveChat": "Archive {title}",
+  "restoreChat": "Restore {title}",
+  "deleteChat": "Delete {title}",
+  "pinned": "Pinned",
+  "archived": "Archived",
+  "noArchived": "No archived chats.",
+  "deleteTitle": "Delete this chat?",
+  "deleteBody": "\"{title}\" will be removed from this browser. This can't be undone.",
+  "cancel": "Cancel",
   "instructionsOn": "Custom instructions are on",
   "modelPlaceholders": "anielle-spark, anielle-flow and anielle-deep are placeholder names. No real model is connected. Mock mode replies either way. A live endpoint is sent the name you select."
 }

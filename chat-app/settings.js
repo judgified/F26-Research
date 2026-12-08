@@ -17,6 +17,7 @@
  *   9 model list: model.choices
  *   10 density: appearance.density (settings version 3)
  * Stage 8 (export) uses exportBundle and does not add a stored field.
+ * Chat store version 2 adds pinned and archived on each chat. Nodes stay as they are.
  *
  * Model endpoint/name/stream are overrides. null means "use api.js".
  * The API key is never part of this document.
@@ -29,7 +30,7 @@ export const LEGACY_THEME_KEY = "chat-app:theme";
 export const CHATS_KEY = "chat-app:v1";
 
 export const SETTINGS_VERSION = 3;
-export const CHATS_VERSION = 1;
+export const CHATS_VERSION = 2;
 
 /** @typedef {"system" | "light" | "dark"} ThemePreference */
 /** @typedef {"small" | "default" | "large" | "xlarge"} TextSize */
@@ -333,9 +334,16 @@ export function exportBundle(settings, chats) {
 }
 
 /* -------------------------------------------------------------------------- *
- * Chat store. Version 1 is `{ version, chats, currentId }`. Nodes are kept
- * as they are; app.js decides what a pending or string error means.
+ * Chat store. `{ version, chats, currentId }`. Version 2 adds `pinned` and
+ * `archived` on each chat. Nodes are kept as they are; app.js decides what a
+ * pending or string error means.
  * -------------------------------------------------------------------------- */
+
+/** @param {unknown} chat */
+function withChatFlags(chat) {
+  if (!isObject(chat)) return chat;
+  return { ...chat, pinned: chat.pinned === true, archived: chat.archived === true };
+}
 
 /** @param {unknown} stored */
 export function migrateChats(stored) {
@@ -353,8 +361,10 @@ export function migrateChats(stored) {
     delete extra.currentId;
     return { value: { version: stored.version, chats: stored.chats, currentId }, extra, rewritten: false, newer: true };
   }
-  const rewritten = stored.version !== CHATS_VERSION;
-  return { value: { version: CHATS_VERSION, chats: stored.chats, currentId }, extra: null, rewritten, newer: false };
+  const chats = stored.chats.map(withChatFlags);
+  const flagsAdded = stored.chats.some((chat) => !isObject(chat) || typeof chat.pinned !== "boolean" || typeof chat.archived !== "boolean");
+  const rewritten = stored.version !== CHATS_VERSION || flagsAdded;
+  return { value: { version: CHATS_VERSION, chats, currentId }, extra: null, rewritten, newer: false };
 }
 
 /** @param {{ version: number, chats: any[], currentId: string | null, extra?: object | null }} record */

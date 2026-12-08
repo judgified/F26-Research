@@ -4,7 +4,7 @@ Single-page AI chat app (HTML, CSS, vanilla JS, no build step). It is built sect
 
 - **Layout:** `index.html`, `styles.css` and `app.js`. Design values live in CSS variables at the top of `styles.css`.
 - **Conversation flow:** in `app.js`.
-  - Chats are saved in `localStorage` under the key `chat-app:v1`. Each chat can be renamed, deleted (after a confirm) and searched; search matches titles and message text.
+  - Chats are saved in `localStorage` under the key `chat-app:v1` (document version 2). Each chat can be renamed, pinned, archived, deleted (after a confirm dialog) and searched. Search matches titles, message text and project names. Pinned chats sort to the top and show a pin marker. Archived chats leave the main list and stay in an Archived section, where they can be restored. Chats saved before version 2 load as unpinned and not archived; their messages are unchanged.
   - Editing a user message or regenerating the last reply adds a new branch. A ‹ 1/2 › switcher moves between versions, so the original stays reachable.
   - Stop keeps the partial answer. Every response and every fenced code block has a copy button.
   - While a reply streams, the view follows it unless you scroll up. A "Jump to latest" button brings you back.

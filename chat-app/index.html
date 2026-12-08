@@ -91,6 +91,9 @@
       <nav class="sidebar__history" aria-label="Chat history">
         <ul class="chat-list" id="chat-list"></ul>
         <p class="empty-state empty-state--compact" id="chat-list-empty" hidden></p>
+        <h2 class="history-label" id="archived-heading" hidden data-i18n="archived">Archived</h2>
+        <ul class="chat-list" id="archived-list" hidden></ul>
+        <p class="empty-state empty-state--compact" id="archived-empty" hidden></p>
       </nav>
 
       <div class="sidebar__footer">
@@ -340,6 +343,21 @@
     <div class="toast" id="settings-toast" role="status" aria-live="polite" hidden>
       <span id="settings-toast-text"></span>
       <button type="button" class="button button--small button--secondary" id="settings-undo" data-i18n="undo">Undo</button>
+    </div>
+  </dialog>
+
+  <dialog class="dialog dialog--confirm" id="confirm-dialog" aria-labelledby="confirm-title">
+    <div class="dialog__header">
+      <h2 class="dialog__title" id="confirm-title" data-i18n="deleteTitle">Delete this chat?</h2>
+    </div>
+    <div class="dialog__body">
+      <section class="dialog__section">
+        <p id="confirm-text"></p>
+        <div class="confirm-actions">
+          <button type="button" class="button button--secondary" id="confirm-cancel" data-i18n="cancel">Cancel</button>
+          <button type="button" class="button button--danger" id="confirm-ok" data-i18n="delete">Delete</button>
+        </div>
+      </section>
     </div>
   </dialog>
 </body>
