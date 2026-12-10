@@ -8,6 +8,8 @@ Research on the UI/UX of generative AI tools, and the design and build of **Anie
 
 The project compares how a range of generative AI tools handle interface and interaction design. Its findings then guide the design of Anielle, so each of her design decisions traces back to something observed in the study.
 
+The research paper is in [`research-paper/`](research-paper/).
+
 ## Research questions
 
 - **RQ1:** How do mainstream and niche generative AI interfaces compare on six defined UI/UX criteria?
