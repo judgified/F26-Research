@@ -12,8 +12,8 @@
  *
  * Error handling: every failure gets a plain-language card with Retry / Edit /
  * Dismiss; the failed message goes back into the input box; offline banner;
- * replies cut off by a page refresh are marked and can be retried; oversized
- * input and unsupported files get their own notices.
+ * replies cut off by a page refresh can be resumed in place or retried;
+ * oversized input and unsupported files get their own notices.
  *
  * Transparency: animated Sending / Thinking / Writing states (announced to
  * screen readers in plain words), Stopped and Error states, model name and
@@ -114,7 +114,7 @@ const els = {
  * chat = { id, title, renamed, pinned, archived, createdAt, updatedAt, nodes }
  * nodes is a map of id -> node, always containing a "root" node:
  * node = { id, parentId, role, content, children: [ids], active: index,
- *          edited?, origin?, model?, pending?, stopped?, interrupted?,
+ *          edited?, origin?, resumed?, model?, pending?, stopped?, interrupted?,
  *          error?, sources?, suggestions? }
  * ------------------------------------------------------------------------ */
 const state = {
@@ -171,7 +171,7 @@ function load() {
   for (const chat of state.chats) {
     for (const node of Object.values(chat.nodes || {})) {
       // Still streaming when the page closed: keep the partial text and
-      // offer to retry.
+      // offer to resume it or retry.
       if (node.pending) { delete node.pending; node.interrupted = true; }
       if (typeof node.error === "string") node.error = { code: "unknown", message: node.error };
     }
@@ -281,15 +281,26 @@ function send(text) {
   generate(chat, user);
 }
 
-/** Stream a new assistant reply under userNode (a new sibling if one exists). */
-async function generate(chat, userNode, { origin = null } = {}) {
-  const history = toMessages(pathTo(chat, userNode));
-  const note = contextFor(chat);
-  const messages = note ? [{ role: "system", content: note }, ...history] : history;
-  const reply = addNode(chat, userNode.id, "assistant", "");
+/**
+ * Stream a new assistant reply under userNode (a new sibling if one exists).
+ * `resumeNode` continues that assistant message: its text is sent as the last
+ * message, and new text is appended to it. No instruction is added.
+ */
+async function generate(chat, userNode, { origin = null, resumeNode = null } = {}) {
+  const reply = resumeNode || addNode(chat, userNode.id, "assistant", "");
+  const prefix = resumeNode ? (reply.content || "") : "";
+  if (resumeNode) {
+    delete reply.interrupted;
+    delete reply.stopped;
+    delete reply.error;
+    reply.resumed = true;
+  }
   reply.pending = true;
   reply.model = modelName();
-  if (origin) reply.origin = origin;
+  if (!resumeNode && origin) reply.origin = origin;
+  const history = toMessages(pathTo(chat, reply));
+  const note = contextFor(chat);
+  const messages = note ? [{ role: "system", content: note }, ...history] : history;
   const controller = new AbortController();
   state.stream = { chatId: chat.id, nodeId: reply.id, controller, status: "sending", phrase: 0 };
   state.editingId = null;
@@ -311,20 +322,20 @@ async function generate(chat, userNode, { origin = null } = {}) {
       signal: controller.signal,
       onStatus: (status) => setStreamStatus(status),
       onToken: (_token, full) => {
-        reply.content = full;
+        reply.content = prefix + full;
         paintStreaming(reply);
         saveSoon();
       },
     });
-    reply.content = result.text;
+    reply.content = prefix + (result.text || "");
     if (result.aborted) reply.stopped = true;
     if (result.sources) reply.sources = result.sources;
     if (result.suggestions) reply.suggestions = result.suggestions;
-    announce(result.aborted ? "Stopped" : "Reply finished");
+    announce(result.aborted ? t("stopped") : "Reply finished");
     if (!result.aborted && !reply.error) notifyReply(chat);
   } catch (err) {
     console.error(err);
-    reply.content = err.partialText || "";
+    reply.content = prefix + (err.partialText || "");
     reply.error = {
       code: err.code || "unknown",
       status: err.status ?? null,
@@ -334,7 +345,8 @@ async function generate(chat, userNode, { origin = null } = {}) {
       at: Date.now(),
     };
     // Never lose what the user wrote: put it back in the input box if that's free.
-    if (!els.prompt.value.trim()) {
+    // A resume did not take the draft; the user message is already in the thread.
+    if (!resumeNode && !els.prompt.value.trim()) {
       setDraft(userNode.content);
       reply.error.draftRestored = true;
     }
@@ -383,6 +395,14 @@ function dismissError(chat, node) {
   renderChatList();
   renderMessages({ scroll: "keep" });
   els.prompt.focus();
+}
+
+/** Continue an interrupted reply in the same message. */
+function resume(chat, node) {
+  if (state.stream || !node.interrupted) return;
+  const user = chat.nodes[node.parentId];
+  if (!user || user.role !== "user") return;
+  generate(chat, user, { resumeNode: node });
 }
 
 /** Accept an interrupted reply as it is. */
@@ -500,40 +520,38 @@ function describeError(error) {
   const { code, status, retryAfter } = error;
   const seconds = Math.round(CONFIG.TIMEOUT_MS / 1000);
   if (error.offline) {
-    return { title: "You're offline", text: "The message couldn't be sent because there's no internet connection. Retry once you're back online.", actions: ["retry", "edit", "dismiss"] };
+    return { title: t("offlineTitle"), text: t("offlineText"), actions: ["retry", "edit", "dismiss"] };
   }
   switch (code) {
     case "network":
-      return { title: "Couldn't reach the AI service", text: "The connection failed before a reply arrived. Check your internet connection or the endpoint setting, then retry.", actions: ["retry", "edit", "dismiss"] };
+      return { title: t("networkTitle"), text: t("networkText"), actions: ["retry", "edit", "dismiss"] };
     case "timeout":
-      return { title: "The AI service took too long", text: `No reply arrived for ${seconds} seconds. Retry, or try a shorter message.`, actions: ["retry", "edit", "dismiss"] };
+      return { title: t("timeoutTitle"), text: t("timeoutText", { seconds }), actions: ["retry", "edit", "dismiss"] };
     case "rate_limit":
       return {
-        title: "Too many requests right now",
-        text: retryAfter
-          ? `The AI service asked to wait ${retryAfter} seconds before trying again.`
-          : "The AI service is limiting requests. Wait a moment, then retry.",
+        title: t("rateTitle"),
+        text: retryAfter ? t("rateWait", { seconds: retryAfter }) : t("rateText"),
         actions: ["retry", "edit", "dismiss"],
       };
     case "too_large":
-      return { title: "Too long for the AI service", text: "This conversation is bigger than the service accepts. Shorten your message, or start a new chat.", actions: ["edit", "dismiss"] };
+      return { title: t("tooLargeTitle"), text: t("tooLargeText"), actions: ["edit", "dismiss"] };
     case "empty_response":
-      return { title: "The reply was empty", text: "The AI service answered but sent no text. Retry to ask again.", actions: ["retry", "edit", "dismiss"] };
+      return { title: t("emptyTitle"), text: t("emptyText"), actions: ["retry", "edit", "dismiss"] };
     case "bad_response":
-      return { title: "Couldn't read the reply", text: "The AI service sent something this app can't read. Check that the endpoint is OpenAI-compatible.", actions: ["retry", "dismiss"] };
+      return { title: t("badTitle"), text: t("badText"), actions: ["retry", "dismiss"] };
     case "http":
       if (status === 401 || status === 403) {
-        return { title: "The AI service refused the request", text: `It says this app isn't authorized (error ${status}). Check the API key or the local server's setup.`, actions: ["retry", "dismiss"] };
+        return { title: t("authTitle"), text: t("authText", { status }), actions: ["retry", "dismiss"] };
       }
       if (status === 404) {
-        return { title: "AI service not found", text: "The endpoint address returned error 404. Check the ENDPOINT setting.", actions: ["retry", "dismiss"] };
+        return { title: t("notFoundTitle"), text: t("notFoundText"), actions: ["retry", "dismiss"] };
       }
       if (status >= 500) {
-        return { title: "The AI service had a problem", text: `It returned error ${status}. This is usually temporary; retry in a moment.`, actions: ["retry", "edit", "dismiss"] };
+        return { title: t("serverTitle"), text: t("serverText", { status }), actions: ["retry", "edit", "dismiss"] };
       }
-      return { title: "The AI service rejected the request", text: `It returned error ${status ?? "unknown"}. The details below may say why.`, actions: ["retry", "edit", "dismiss"] };
+      return { title: t("rejectedTitle"), text: t("rejectedText", { status: status ?? t("unknownStatus") }), actions: ["retry", "edit", "dismiss"] };
     default:
-      return { title: "Something went wrong", text: "The reply couldn't be completed. Retry, or see the details below.", actions: ["retry", "edit", "dismiss"] };
+      return { title: t("unknownTitle"), text: t("unknownText"), actions: ["retry", "edit", "dismiss"] };
   }
 }
 
@@ -648,7 +666,7 @@ function noticeView({ kind = "error", tag, title, text, details, actions = [] })
   if (text) box.append(el("p", "notice__text", text));
   if (details) {
     const more = el("details");
-    more.append(el("summary", "", "Details"), el("p", "", details));
+    more.append(el("summary", "", t("details")), el("p", "", details));
     box.append(more);
   }
   if (actions.length) {
@@ -656,6 +674,7 @@ function noticeView({ kind = "error", tag, title, text, details, actions = [] })
     for (const action of actions) {
       const button = el("button", `button button--small ${action.primary ? "button--accent" : "button--secondary"}`, action.label);
       button.type = "button";
+      if (action.name) button.dataset.action = action.name;
       button.disabled = Boolean(action.disabled);
       button.addEventListener("click", action.onClick);
       row.append(button);
@@ -676,7 +695,7 @@ function statusView(status, phraseIndex = 0) {
   view.setAttribute("aria-hidden", "true");
   if (status === "stopped") {
     view.innerHTML = svg("stop");
-    view.append(el("span", "", "Stopped"));
+    view.append(el("span", "", t("stopped")));
     return view;
   }
   const anim = el("span", "status__anim");
@@ -939,6 +958,7 @@ function messageView(chat, node, isLast) {
     if (isLast && !node.error) actions.append(actionButton("regenerate", "Regenerate response", () => regenerate(chat, node), { disabled: busy }));
     if (node.origin === "regenerated") actions.append(badge("Regenerated", "accent"));
     if (node.origin === "edited") actions.append(badge("Reply to edited message", "accent"));
+    if (node.resumed) actions.append(badge(t("resumed"), "accent"));
   }
   if (actions.childElementCount) article.append(actions);
 
@@ -966,7 +986,7 @@ function errorCard(chat, node) {
   const info = describeError(error);
   const user = chat.nodes[node.parentId];
   const busy = Boolean(state.stream);
-  const text = error.draftRestored ? `${info.text} Your message is back in the input box.` : info.text;
+  const text = error.draftRestored ? `${info.text} ${t("draftRestored")}` : info.text;
   const details = [error.code, error.status && `HTTP ${error.status}`, error.message].filter(Boolean).join(" · ");
 
   let retryButton = null;
@@ -975,7 +995,7 @@ function errorCard(chat, node) {
   if (info.actions.includes("edit")) actions.push({ label: t("editMessage"), primary: !info.actions.includes("retry"), disabled: busy, onClick: () => startEdit(user.id) });
   if (info.actions.includes("dismiss")) actions.push({ label: t("dismiss"), disabled: busy, onClick: () => dismissError(chat, node) });
 
-  const card = noticeView({ kind: "error", tag: "Error", title: info.title, text, details, actions });
+  const card = noticeView({ kind: "error", tag: t("errorTag"), title: info.title, text, details, actions });
 
   // Rate limits: hold Retry until the server's wait time has passed.
   if (retryButton && error.retryAfter) {
@@ -985,11 +1005,11 @@ function errorCard(chat, node) {
       const left = Math.ceil((until - Date.now()) / 1000);
       if (left > 0) {
         retryButton.disabled = true;
-        retryButton.textContent = `Retry in ${left}s`;
+        retryButton.textContent = t("retryIn", { seconds: left });
         setTimeout(() => tick(false), 1000);
       } else {
         retryButton.disabled = busy;
-        retryButton.textContent = "Retry";
+        retryButton.textContent = t("retry");
       }
     };
     tick(true);
@@ -998,15 +1018,16 @@ function errorCard(chat, node) {
 }
 
 function interruptedCard(chat, node) {
+  const busy = Boolean(state.stream);
   return noticeView({
     kind: "warning",
-    tag: "Interrupted",
-    title: "This reply was cut off. Resume or retry?",
-    text: "The page was closed or refreshed before the reply finished, so only part of it was saved. " +
-      "The same reply can't be resumed where it stopped; Retry asks again and keeps this partial reply as an earlier version.",
+    tag: t("interruptedTag"),
+    title: t("interruptedTitle"),
+    text: t("interruptedText"),
     actions: [
-      { label: t("retry"), primary: true, disabled: Boolean(state.stream), onClick: () => retry(chat, node) },
-      { label: "Keep as is", onClick: () => dismissInterrupted(chat, node) },
+      { name: "resume", label: t("resume"), primary: true, disabled: busy, onClick: () => resume(chat, node) },
+      { name: "retry", label: t("retry"), disabled: busy, onClick: () => retry(chat, node) },
+      { name: "keep", label: t("keepAsIs"), disabled: busy, onClick: () => dismissInterrupted(chat, node) },
     ],
   });
 }
@@ -1349,9 +1370,9 @@ function clearNotice() {
 function showTooLongNotice(length) {
   showNotice("too-long", {
     kind: "error",
-    tag: "Error",
-    title: "Your message is too long",
-    text: `It has ${formatNumber(length)} characters; the limit is ${formatNumber(MAX_INPUT_CHARS)}. Shorten it or split it into several messages. Nothing has been sent.`,
+    tag: t("errorTag"),
+    title: t("tooLongTitle"),
+    text: t("tooLongText", { length: formatNumber(length), limit: formatNumber(MAX_INPUT_CHARS) }),
     actions: [{ label: t("editMessage"), primary: true, onClick: () => els.prompt.focus() }],
   });
 }
@@ -1390,14 +1411,14 @@ const isTextFile = (file) =>
 
 function describeFileType(file) {
   const ext = extensionOf(file.name);
-  if (file.type.startsWith("image/")) return `${ext.toUpperCase() || "image"} image`;
-  if (file.type.startsWith("audio/")) return "audio file";
-  if (file.type.startsWith("video/")) return "video file";
-  if (ext === "pdf") return "PDF document";
-  if (["doc", "docx", "odt", "rtf", "pages"].includes(ext)) return "word-processor document";
-  if (["xls", "xlsx", "ods", "numbers"].includes(ext)) return "spreadsheet";
-  if (["zip", "gz", "tar", "rar", "7z"].includes(ext)) return "archive";
-  return ext ? `.${ext} file` : "file of an unknown type";
+  if (file.type.startsWith("image/")) return t("fileImage", { ext: ext ? ext.toUpperCase() : t("fileImageWord") });
+  if (file.type.startsWith("audio/")) return t("fileAudio");
+  if (file.type.startsWith("video/")) return t("fileVideo");
+  if (ext === "pdf") return t("filePdf");
+  if (["doc", "docx", "odt", "rtf", "pages"].includes(ext)) return t("fileDoc");
+  if (["xls", "xlsx", "ods", "numbers"].includes(ext)) return t("fileSheet");
+  if (["zip", "gz", "tar", "rar", "7z"].includes(ext)) return t("fileArchive");
+  return ext ? t("fileExt", { ext }) : t("fileUnknown");
 }
 
 async function addFiles(fileList) {
@@ -1416,14 +1437,14 @@ async function addFiles(fileList) {
 
   if (unsupported.length || tooBig.length) {
     const lines = [
-      ...unsupported.map((f) => `"${f.name}" is a ${describeFileType(f)}, which this chat can't read.`),
-      ...tooBig.map((f) => `"${f.name}" is too large (${Math.ceil(f.size / 1024)} KB; the limit is ${MAX_FILE_BYTES / 1024} KB).`),
+      ...unsupported.map((f) => t("fileUnsupportedLine", { name: f.name, type: describeFileType(f) })),
+      ...tooBig.map((f) => t("fileTooBigLine", { name: f.name, size: Math.ceil(f.size / 1024), limit: MAX_FILE_BYTES / 1024 })),
     ];
     showNotice("file", {
       kind: "error",
-      tag: "Error",
-      title: unsupported.length ? "File type not supported" : "File too large",
-      text: `${lines.join(" ")} You can add text and code files, such as .txt, .md, .csv, .json or source code.`,
+      tag: t("errorTag"),
+      title: unsupported.length ? t("fileUnsupportedTitle") : t("fileTooBigTitle"),
+      text: `${lines.join(" ")} ${t("fileHint")}`,
       actions: [{ label: t("dismiss"), onClick: () => { clearNotice(); els.prompt.focus(); } }],
     });
   } else if (noticeKind === "file") {
@@ -1462,8 +1483,8 @@ function updateOnline() {
   els.offline.hidden = navigator.onLine;
 }
 
-window.addEventListener("online", () => { updateOnline(); announce("Back online"); });
-window.addEventListener("offline", () => { updateOnline(); announce("You're offline"); });
+window.addEventListener("online", () => { updateOnline(); announce(t("onlineAnnounce")); });
+window.addEventListener("offline", () => { updateOnline(); announce(t("offlineAnnounce")); });
 
 /* --------------------------------------------------------------------------
  * Model info, theme, settings
@@ -1999,10 +2020,15 @@ updateOnline();
 setSidebar(!NARROW_QUERY.matches);
 try { setDraft(localStorage.getItem(DRAFT_KEY) || ""); } catch { /* no saved draft */ }
 pickWelcome();
-renderChatList();
-renderMessages({ scroll: "bottom" });
-renderProjectSelect();
-updateContextNote();
 updateComposer();
 scheduleBreak();
-loadLocale(state.settings.language.interface).then((ok) => { if (ok) refreshLanguage(); });
+// Draw the thread after the catalog loads, so error cards are not raw keys.
+loadLocale(state.settings.language.interface).then((ok) => {
+  if (ok) refreshLanguage();
+  else {
+    renderChatList();
+    renderMessages({ scroll: "bottom" });
+    renderProjectSelect();
+    updateContextNote();
+  }
+});

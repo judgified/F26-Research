@@ -311,13 +311,18 @@ let mockCount = 0; // numbers mock replies so regenerated versions differ
 
 async function mockSend(messages, signal, emit, status) {
   const result = { text: "", aborted: false, streamed: true, finishReason: null, sources: null, suggestions: null };
-  const last = [...messages].reverse().find((m) => m.role === "user");
-  const prompt = typeof last?.content === "string" ? last.content : "";
+  const last = messages.at(-1);
+  // A partial assistant message is a resume: return only the continuation.
+  // The app appends it to the saved text. Nothing is added to the prompt.
+  const continuing = last?.role === "assistant" && typeof last.content === "string" && last.content.length > 0;
+  const user = [...messages].reverse().find((m) => m.role === "user");
+  const prompt = typeof user?.content === "string" ? user.content : "";
   const n = ++mockCount;
   // Markdown that exercises the renderer: heading, emphasis, list, table,
   // link, code block, and [n] citation markers matching `citations` below.
-  const reply =
-    `## Mock reply #${n}\n\n` +
+  const reply = continuing
+    ? `Mock mode continues from the saved text (${last.content.length} characters). This is the rest of reply #${n}.`
+    : `## Mock reply #${n}\n\n` +
     `Mock mode is on. You said: *"${prompt.slice(0, 80).replace(/[*_`]/g, "")}"*. ` +
     `This branch has **${messages.length} message(s)** so far [1].\n\n` +
     "Text arrives in small pieces to simulate streaming, so you can test the interface " +

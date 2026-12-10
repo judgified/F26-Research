@@ -10,10 +10,10 @@ Single-page AI chat app (HTML, CSS, vanilla JS, no build step). It is built sect
   - While a reply streams, the view follows it unless you scroll up. A "Jump to latest" button brings you back.
   - Suggestion chips appear only when the API returns them.
 - **Error handling:**
-  - Every failure shows a plain-language card in the thread with the actions that make sense: **Retry**, **Edit message** and **Dismiss**. The failures covered are offline, network, timeout, rate limit (Retry waits out `Retry-After`), request too large, auth/404/5xx and other HTTP errors, an empty reply, and an unreadable reply. A "Details" line shows the technical error.
+  - Every failure shows a plain-language card in the thread with the actions that make sense: **Retry**, **Edit message** and **Dismiss**. The failures covered are offline, network, timeout, rate limit (Retry waits out `Retry-After`), request too large, auth/404/5xx and other HTTP errors, an empty reply, and an unreadable reply. A "Details" line shows the technical error. These sentences are in the English, Spanish and Arabic catalogs.
   - The failed message stays in the thread and is also put back in the input box (if that's empty). Dismiss removes the failed turn and leaves the message in the input box. The unsent draft is saved, so it survives a refresh.
   - An offline banner appears when the browser goes offline.
-  - A reply cut off by a page refresh is restored with an "Interrupted" card offering Retry or "Keep as is". The same reply can't be resumed, so Retry asks again and keeps the partial reply as an earlier version.
+  - A reply cut off by a page refresh is restored in the same message with an "Interrupted" card offering **Resume**, **Retry** and **Keep as is**. Resume sends the conversation again with that partial assistant text as the last message, and appends whatever comes back. No instruction is added. Retry asks again and keeps the partial reply as an earlier version. A resumed reply is badged **Resumed**. Stop, errors, and the Sending, Thinking and Writing states work the same way as a normal reply.
   - Messages over 20,000 characters (`MAX_INPUT_CHARS` in `app.js`) aren't sent, and a notice explains why.
   - The paperclip, drag-and-drop and paste accept text and code files (up to 200 KB), which are added to the message as code blocks. Other file types get a "File type not supported" notice.
 - **Response transparency:**
@@ -21,7 +21,7 @@ Single-page AI chat app (HTML, CSS, vanilla JS, no build step). It is built sect
   - Screen readers hear the plain state names through a live region.
   - With `prefers-reduced-motion`, or with Reduce motion chosen in Settings, animations and phrase rotation stop.
   - The header always shows the model name and mode: Mock mode, Live, or Live · streaming.
-  - Replies are badged **Regenerated** or **Reply to edited message**, and edited user messages are badged **Edited**.
+  - Replies are badged **Regenerated**, **Reply to edited message** or **Resumed**, and edited user messages are badged **Edited**.
   - A footer note says AI can make mistakes. Settings explains, in plain language, where chats are stored and what is sent to the provider.
   - Sources are shown only if the API returns them: `[n]` markers in the text become links to a numbered sources list.
 - **Visual design:**
@@ -68,7 +68,7 @@ A project chosen in the top bar applies only to that chat. Memory On is the only
 
 A private chat is marked Private in the sidebar. It stays in the open tab and is left out of `localStorage` and out of the download. Refreshing the page drops it.
 
-Interface language is English, Spanish or Arabic, from `locales/en.json`, `locales/es.json` and `locales/ar.json`. There is no translation library. Arabic sets the page direction to right-to-left. Dates and numbers use the browser locale unless a locale is chosen. The error-card sentences stay in English. Voice input uses the browser's Web Speech API behind `speech.js`, with its own spoken language. The microphone is used only after the mic button is pressed. The settings screen says this page does not store the audio and that some browsers send it to their own servers.
+Interface language is English, Spanish or Arabic, from `locales/en.json`, `locales/es.json` and `locales/ar.json`. There is no translation library. Arabic sets the page direction to right-to-left. Dates and numbers use the browser locale unless a locale is chosen. Error cards, the offline banner, the interrupted-reply card, and the file and length notices use those catalogs too. Voice input uses the browser's Web Speech API behind `speech.js`, with its own spoken language. The microphone is used only after the mic button is pressed. The settings screen says this page does not store the audio and that some browsers send it to their own servers.
 
 Notifications ask for permission only when the toggle is turned on. Quiet hours, including a range that crosses midnight, silence reply notifications and break reminders. A break reminder runs only while the page is open.
 
@@ -81,7 +81,7 @@ People who already chose a theme under `chat-app:theme`, or who have a version 1
 Run the tests from the repo root (Node's built-in test runner, no packages to install):
 
 ```sh
-node --experimental-detect-module --test chat-app/settings.test.mjs chat-app/speech.test.mjs
+node --experimental-detect-module --test chat-app/settings.test.mjs chat-app/speech.test.mjs chat-app/resume.test.mjs
 ```
 
 ## Setting the endpoint and key
@@ -104,7 +104,7 @@ Mock mode returns fake streamed text with no network calls. It is **on by defaul
 - Add `?mock=1` or `?mock=0` to the page URL.
 - Call `configure({ MOCK: false })` at runtime.
 
-Mock replies include markdown, a code block, two citations and two suggestions, so every part of the UI can be tested.
+Mock replies include markdown, a code block, two citations and two suggestions, so every part of the UI can be tested. If the last message is an assistant message with text, mock mode treats that as a resume and streams only a continuation. The app appends that continuation to the saved text.
 
 These settings control mock behavior:
 
@@ -142,4 +142,4 @@ const result = await sendToModel(messages, { signal, onToken, onStatus });
 | `bad_response` | The response body could not be parsed. |
 | `config` | The arguments were invalid. |
 
-The model is treated as a black box. There is no prompt engineering, no retrying for better answers, and no filtering of output.
+The model is treated as a black box. There is no prompt engineering, no retrying for better answers, and no filtering of output. Resume is the same idea: the partial assistant message is sent unchanged as the last message, and the new text is appended in the app. Nothing is added to ask the model to continue.
