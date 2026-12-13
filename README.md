@@ -37,16 +37,12 @@ Usability is understood through ISO 9241-11, as effectiveness, efficiency and sa
 
 ## Tools examined
 
-Tools are grouped by the type of interface they offer:
+The study was cut down to four standalone tools:
 
-- **ChatGPT:** a mainstream standalone app.
-- **Claude:** a mainstream standalone app.
-- **Gemini:** embedded in a larger platform (Google).
-- **Grok:** embedded in a larger platform (X).
-- **Perplexity:** niche because of how its interface works; it puts search first and centers on citations.
-- **DeepSeek:** a niche standalone app.
-- **Mistral:** a niche standalone app.
-- **Qwen:** mainstream in China, and niche relative to the Western market.
+- **ChatGPT:** mainstream.
+- **Claude:** mainstream.
+- **Perplexity:** niche.
+- **Mistral’s Vibe** (formerly Le Chat): niche.
 
 ## Evaluation criteria
 
@@ -67,18 +63,6 @@ Each criterion is based on established usability and human-AI interaction resear
 - **Customization:** Amershi et al. (2019) on global controls and granular feedback, Nielsen's heuristic 7, and Weisz et al. (2024).
 - **Accessibility:** W3C's WCAG 2.2 at Level AA.
 - **Response transparency:** Nielsen's heuristic 1 (visibility of system status), Amershi et al. (2019) on making clear what the system can do and why, Liao and Vaughan (2023), and Google PAIR's People + AI Guidebook.
-
-## Roadmap
-
-- [x] Draft the UI/UX evaluation test plan
-- [ ] Finalize the shortlist of tools
-- [ ] Run a pilot on one tool and finalize the tasks
-- [ ] Evaluate all tools
-- [ ] Have a second evaluator check a subset
-- [ ] Analyze the results and write the paper
-- [ ] Turn the findings into a design spec for Anielle
-- [ ] Build Anielle AI
-- [ ] Evaluate Anielle using the same process
 
 ## References
 
